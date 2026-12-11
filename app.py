@@ -26,7 +26,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from torremolinos.db import connect, init_db
-from torremolinos.payment_reports import payment_matrix, matrix_pdf, matrix_xlsx, STATUS_LABELS
+from torremolinos.payment_reports import payment_matrix, matrix_pdf, matrix_xlsx, STATUS_LABELS, CONTRIBUTIONS
 from torremolinos.periods import parse_periods, movement_months, save_periods, next_periods
 from torremolinos.onedrive import (
     CLIENT_ID as ONEDRIVE_CLIENT_ID,
@@ -320,6 +320,12 @@ def receipt_period_text(receipt):
     return f"{'Mes de' if len(months) == 1 else 'Meses de'} {names} Año {year}"
 
 
+def receipt_period_short(receipt) -> str:
+    months = receipt_period_months(receipt)
+    year = receipt["period_year"] or int(receipt["issued_date"][:4])
+    return f"{', '.join(MONTHS[month].title() for month in months)} {year}"
+
+
 def receipt_whatsapp_message(receipt) -> str:
     receipt_month = (
         receipt["receipt_month"]
@@ -470,6 +476,9 @@ def receipt_pdf_filename(receipt) -> str:
         concept = "".join(char for char in concept if not unicodedata.combining(char))
         concept = re.sub(r"[^a-zA-Z0-9]+", "_", concept).strip("_").lower()
         base_name = f"{concept or 'servicio'}_pagado_{month_year}"
+        house_number = receipt["house_number"] if "house_number" in receipt.keys() else None
+        if receipt["direction"] == "INGRESO" and house_number:
+            base_name = f"CasaNo_{house_number}_{base_name}"
     return f"{base_name}.pdf"
 
 
@@ -3191,7 +3200,11 @@ def render_payment_matrix(conn, query, matrix):
             tooltip = '; '.join(f"{payment['receipt_no'] or 'Movimiento ' + str(payment['id'])}: recibido {format_date(payment['movement_date'])}" for payment in cell['payments'])
             cells.append(f'<td class="quota-{cell["status"]}" title="{esc(tooltip)}">{STATUS_LABELS[cell["status"]]}</td>')
         pending_text = ', '.join(f"{MONTHS[int(period[5:7])].title()} {period[:4]}" for period in row['pending'])
-        rows.append(f'''<tr><th scope="row">Casa {row['house_number']}</th><td>{esc(row['owner_name'])}</td>{''.join(cells)}
+        contribution_cells = ''.join(
+            f'<td class="quota-amount">{format_money(row["contributions"][key]) if row["contributions"][key] else "—"}</td>'
+            for key, _ in CONTRIBUTIONS
+        )
+        rows.append(f'''<tr><th scope="row">Casa {row['house_number']}</th><td>{esc(row['owner_name'])}</td>{''.join(cells)}{contribution_cells}
           <td>{row['year_pending']}</td><td title="{esc(pending_text)}">{len(row['pending'])}</td></tr>''')
         if len(row['pending']) > 1:
             notes.append(
@@ -3211,12 +3224,12 @@ def render_payment_matrix(conn, query, matrix):
         <label>Año <input name="year" type="number" min="2000" max="2100" value="{matrix['year']}" required></label>
         <button class="button primary">Consultar</button>
       </form>
-      <p>Inicio del registro: <strong>{MONTHS[int(matrix["start"][5:7])]} de {matrix["start"][:4]}</strong>. Se considera el <strong>mes cubierto</strong> por la cuota ordinaria, aunque el dinero se reciba después. Parqueos y otros cobros no cuentan como cuota.</p>
+      <p>Inicio del registro: <strong>{MONTHS[int(matrix["start"][5:7])]} de {matrix["start"][:4]}</strong>. Se considera el <strong>mes cubierto</strong> por la cuota ordinaria, aunque el dinero se reciba después. Parqueos y otros cobros no cuentan como cuota. Las columnas Vacaciones, Bono 14 y Aguinaldo suman lo pagado por cada casa en el año por esos aportes.</p>
       <p><strong>{paid_houses} de {len(matrix['rows'])} casas sin meses pendientes</strong> al corte {format_date(matrix['cutoff'])}. Los pendientes incluyen el mes del corte; no se calcula recargo ni vencimiento por día.</p>
       <div class="quota-legend"><span class="quota-paid">Pagado</span><span class="quota-pending">Pendiente</span><span class="quota-future">Por vencer</span><span class="quota-outside">Sin historial</span></div>
       <p class="muted">Pagado significa que existe una cuota con pago registrado, no una conciliación de importes. Pase el cursor sobre el pago para ver el recibo y la fecha de recepción. Antes del inicio, «Sin historial» no significa deuda ni pago.</p>
       {warning}
-      <div class="table-wrap"><table class="quota-matrix"><thead><tr><th>Casa</th><th>Propietario</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}<th>Pendientes del año</th><th>Pendientes acumulados al corte</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+      <div class="table-wrap"><table class="quota-matrix"><thead><tr><th>Casa</th><th>Propietario</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}{''.join(f'<th>{label}</th>' for _, label in CONTRIBUTIONS)}<th>Pendientes del año</th><th>Pendientes acumulados al corte</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
       <aside class="quota-arrears" aria-label="Casas con varias cuotas pendientes">
         <h3>Casas con más de una cuota pendiente al {format_date(matrix['cutoff'])}</h3>
         {('<ul class="quota-notes">' + ''.join(notes) + '</ul>') if notes else '<p>No hay casas con más de una cuota pendiente al corte.</p>'}
@@ -3632,7 +3645,8 @@ def render_receipts(conn, query) -> str:
         receipt_params = [start, end]
     rows = conn.execute(
         f"""
-        SELECT r.*, m.amount_cents, c.name AS concept_name,
+        SELECT r.*, m.amount_cents, m.period_month, m.period_year, c.name AS concept_name,
+               (SELECT group_concat(mp.month) FROM movement_periods mp WHERE mp.movement_id = m.id) AS covered_months,
                (SELECT COUNT(*) FROM movement_attachments a WHERE a.movement_id = r.movement_id) AS attachment_count
         FROM receipts r
         JOIN movements m ON m.id = r.movement_id
@@ -3650,6 +3664,7 @@ def render_receipts(conn, query) -> str:
         <tr>
           <td><a href="/receipt/{row['id']}">{esc(row['receipt_no'])}</a>{attachment_badge_html(row['attachment_count'])}</td>
           <td>{format_date(row['issued_date'])}</td>
+          <td>{esc(receipt_period_short(row))}</td>
           <td><span class="badge {row['direction'].lower()}">{row['direction'].title()}</span></td>
           <td>{esc(row['concept_name'])}</td>
           <td>{esc(row['payer_name'])}</td>
@@ -3660,7 +3675,7 @@ def render_receipts(conn, query) -> str:
         for row in rows
     )
     if not table_rows:
-        table_rows = '<tr><td colspan="7" class="muted">Aun no hay recibos generados.</td></tr>'
+        table_rows = '<tr><td colspan="8" class="muted">Aun no hay recibos generados.</td></tr>'
     return page(
         "Recibos",
         f"""
@@ -3677,7 +3692,7 @@ def render_receipts(conn, query) -> str:
           </form>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>No.</th><th>Fecha</th><th>Tipo</th><th>Concepto</th><th>Recibi de</th><th>Recibido por</th><th>Monto</th></tr></thead>
+              <thead><tr><th>No.</th><th>Fecha</th><th>Periodo</th><th>Tipo</th><th>Concepto</th><th>Recibi de</th><th>Recibido por</th><th>Monto</th></tr></thead>
               <tbody>{table_rows}</tbody>
             </table>
           </div>

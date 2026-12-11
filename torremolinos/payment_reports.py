@@ -3,6 +3,26 @@ from datetime import date
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 from xml.sax.saxutils import escape
+import unicodedata
+
+CONTRIBUTIONS = (('vacaciones', 'Vacaciones'), ('bono14', 'Bono 14'), ('aguinaldo', 'Aguinaldo'))
+
+
+def contribution_key(concept_name):
+    """Clasifica un concepto de ingreso como aporte de vacaciones, Bono 14 o aguinaldo."""
+    text = unicodedata.normalize('NFKD', str(concept_name or '')).encode('ascii', 'ignore').decode().casefold()
+    if 'vacacion' in text:
+        return 'vacaciones'
+    if 'bono 14' in text or 'bono14' in text:
+        return 'bono14'
+    if 'aguinaldo' in text:
+        return 'aguinaldo'
+    return None
+
+
+def format_quetzales(cents):
+    return f'Q {cents / 100:,.2f}' if cents else '—'
+
 
 MONTH_NAMES = ('Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre')
 
@@ -31,6 +51,18 @@ def payment_matrix(conn, year, cutoff, property_id=None):
           AND m.amount_cents>0 AND c.name='Cuota ordinaria residencial'
           AND m.movement_date<=? AND m.property_id IS NOT NULL
     ''', (cutoff,)).fetchall()
+    contributions = {}
+    for item in conn.execute('''
+        SELECT m.property_id, c.name AS concept_name, m.amount_cents
+        FROM movements m JOIN concepts c ON c.id=m.concept_id
+        WHERE m.active=1 AND m.is_deleted=0 AND m.direction='INGRESO'
+          AND m.property_id IS NOT NULL AND m.movement_date<=?
+          AND COALESCE(m.period_year, CAST(substr(m.movement_date,1,4) AS INTEGER))=?
+    ''', (cutoff, year)).fetchall():
+        key = contribution_key(item['concept_name'])
+        if key:
+            totals = contributions.setdefault(item['property_id'], {})
+            totals[key] = totals.get(key, 0) + item['amount_cents']
     paid = {}
     unassigned = set()
     for payment in payments:
@@ -56,7 +88,9 @@ def payment_matrix(conn, year, cutoff, property_id=None):
             if (prop['id'], period) not in paid:
                 pending.append(period)
             yy, mm = (yy + 1, 1) if mm == 12 else (yy, mm + 1)
+        totals = contributions.get(prop['id'], {})
         rows.append({**dict(prop), 'cells': cells, 'pending': pending,
+                     'contributions': {key: totals.get(key, 0) for key, _ in CONTRIBUTIONS},
                      'year_pending': sum(cell['status']=='pending' for cell in cells)})
     return {'year': year, 'cutoff': cutoff, 'start': start, 'rows': rows, 'unassigned': len(unassigned)}
 
@@ -65,10 +99,12 @@ STATUS_LABELS = {'paid': 'Pagado', 'pending': 'Pendiente', 'future': 'Por vencer
 
 
 def matrix_export_rows(matrix):
-    rows = [['Casa', 'Propietario', *MONTH_NAMES, 'Pendientes del año', 'Pendientes acumulados al corte']]
+    rows = [['Casa', 'Propietario', *MONTH_NAMES, *[label for _, label in CONTRIBUTIONS],
+             'Pendientes del año', 'Pendientes acumulados al corte']]
     for row in matrix['rows']:
         rows.append([row['house_number'], row['owner_name'],
                      *[STATUS_LABELS[cell['status']] for cell in row['cells']],
+                     *[format_quetzales(row['contributions'][key]) for key, _ in CONTRIBUTIONS],
                      row['year_pending'], len(row['pending'])])
     return rows
 
@@ -103,7 +139,7 @@ def matrix_xlsx(matrix):
         archive.writestr('_rels/.rels', '''<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>''')
         archive.writestr('xl/workbook.xml', '''<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Cuotas por casa" sheetId="1" r:id="rId1"/></sheets></workbook>''')
         archive.writestr('xl/_rels/workbook.xml.rels', '''<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>''')
-        archive.writestr('xl/worksheets/sheet1.xml', f'''<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane xSplit="2" ySplit="5" topLeftCell="C6" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="8" customWidth="1"/><col min="2" max="2" width="35" customWidth="1"/><col min="3" max="16" width="16" customWidth="1"/></cols><sheetData>{''.join(xml_rows)}</sheetData><autoFilter ref="A5:P{5+len(matrix['rows'])}"/></worksheet>''')
+        archive.writestr('xl/worksheets/sheet1.xml', f'''<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane xSplit="2" ySplit="5" topLeftCell="C6" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="8" customWidth="1"/><col min="2" max="2" width="35" customWidth="1"/><col min="3" max="19" width="16" customWidth="1"/></cols><sheetData>{''.join(xml_rows)}</sheetData><autoFilter ref="A5:S{5+len(matrix['rows'])}"/></worksheet>''')
     return output.getvalue()
 
 
@@ -117,7 +153,7 @@ def matrix_pdf(matrix):
     small = styles['BodyText'].clone('matrix-small')
     small.fontSize, small.leading = 7, 9
     table_rows = [[Paragraph(escape(str(value)), small) for value in row] for row in matrix_export_rows(matrix)]
-    table = Table(table_rows, colWidths=[32, 133] + [62]*12 + [85, 125], repeatRows=1)
+    table = Table(table_rows, colWidths=[32, 115] + [52]*12 + [60]*3 + [70, 100], repeatRows=1)
     commands = [('BACKGROUND', (0,0), (-1,0), colors.HexColor('#eef3f1')), ('GRID', (0,0), (-1,-1), .3, colors.HexColor('#d9e2de')), ('VALIGN', (0,0), (-1,-1), 'TOP')]
     for index, row in enumerate(matrix['rows'], 1):
         for month, cell in enumerate(row['cells'], 2):
