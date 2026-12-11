@@ -32,6 +32,7 @@ esac
   --add-data "static:static" \
   --hidden-import fitz \
   --hidden-import pymupdf \
+  --exclude-module pymupdf.layout \
   --collect-all reportlab \
   --collect-all msal \
   app.py
