@@ -1746,7 +1746,8 @@ def render_dashboard(conn, query) -> str:
     balance = cash_balance(conn)
     last_movements = conn.execute(
         """
-        SELECT m.*, c.name AS concept_name, r.id AS receipt_id, r.receipt_no,
+        SELECT m.*, c.name AS concept_name, r.id AS receipt_id, r.receipt_no, r.receipt_month,
+               (SELECT group_concat(mp.month) FROM movement_periods mp WHERE mp.movement_id = m.id) AS covered_months,
                (SELECT COUNT(*) FROM movement_attachments a WHERE a.movement_id = m.id) AS attachment_count
         FROM movements m
         JOIN concepts c ON c.id = m.concept_id
@@ -1757,9 +1758,9 @@ def render_dashboard(conn, query) -> str:
         """
     ).fetchall()
 
-    rows = "".join(movement_row(row, include_balance=False) for row in last_movements)
+    rows = "".join(movement_row(row, include_balance=False, show_period=True) for row in last_movements)
     if not rows:
-        rows = '<tr><td colspan="7" class="muted">Aun no hay movimientos registrados.</td></tr>'
+        rows = '<tr><td colspan="8" class="muted">Aun no hay movimientos registrados.</td></tr>'
     synchronization = sync_status()
     cloud = onedrive_connection_status(ONEDRIVE_TOKEN_CACHE)
     cloud_pending = onedrive_pending_count(conn)
@@ -1829,6 +1830,7 @@ def render_dashboard(conn, query) -> str:
               <thead>
                 <tr>
                   <th>Fecha</th>
+                  <th>Periodo</th>
                   <th>Tipo</th>
                   <th>Concepto</th>
                   <th>Ingreso</th>
@@ -2719,6 +2721,11 @@ def render_delete_attachment_confirm(conn, attachment_id: int) -> str:
 def paid_period_label(row):
     if row["direction"] != "INGRESO":
         return "No aplica"
+    return movement_period_label(row)
+
+
+def movement_period_label(row):
+    """Mes(es) y año al que corresponde un ingreso o egreso."""
     months = row_value(row, "covered_months")
     if months:
         selected = sorted(int(value) for value in months.split(","))
@@ -2769,6 +2776,7 @@ def movement_row(row, include_balance: bool, running_balance: int | None = None,
     return f"""
     <tr>
       <td>{format_date(row['movement_date'])}</td>
+      {f'<td>{esc(movement_period_label(row))}</td>' if show_period else ''}
       <td>{direction}</td>
       <td>{esc(row['concept_name'])}</td>
       <td>{income}</td>
