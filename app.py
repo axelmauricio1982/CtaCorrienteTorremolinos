@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlparse
 
 from torremolinos.db import connect, init_db
 from torremolinos.payment_reports import payment_matrix, matrix_pdf, matrix_xlsx, STATUS_LABELS, CONTRIBUTIONS, contribution_key, contribution_balance, contribution_cell_text
+from torremolinos.expense_reports import expense_matrix, expense_pdf, expense_xlsx
 from torremolinos.payroll import get_payroll_settings, payroll_breakdown, salary_split, sync_payroll_rates
 from torremolinos.periods import parse_periods, movement_months, save_periods, next_periods
 from torremolinos.onedrive import (
@@ -3507,6 +3508,7 @@ def render_payment_matrix(conn, query, matrix):
     <section class="panel">
       <div class="section-head"><h2>Cuotas por casa y mes — {matrix['year']}</h2>
         <div class="actions"><a class="button" href="/reports">Reportes financieros</a>
+        <a class="button" href="/expense-matrix?{params}">Egresos por mes</a>
         <a class="button" href="/payment-status.pdf?{params}">Descargar PDF</a>
         <a class="button" href="/payment-status.xlsx?{params}">Descargar Excel</a></div>
       </div>
@@ -3527,6 +3529,61 @@ def render_payment_matrix(conn, query, matrix):
         {('<ul class="quota-notes">' + ''.join(notes) + '</ul>') if notes else '<p>No hay casas con más de una cuota pendiente al corte.</p>'}
         <p class="muted">Se muestran los pendientes acumulados al corte, incluidos los de años anteriores. La lista se actualiza al consultar el reporte después de registrar o corregir pagos.</p>
       </aside>
+    </section>''', '/reports')
+
+
+def render_expense_matrix(conn, query, matrix):
+    params = urlencode({'year': matrix['year']})
+
+    def amount_cells(values, css=''):
+        return ''.join(f'<td class="quota-amount {css}">{matrix_amount(v)}</td>' for v in values)
+
+    def signed_cells(values):
+        return ''.join(
+            f'<td class="quota-amount {"quota-pending" if v < 0 else "quota-paid" if v > 0 else ""}">'
+            f'{"-" if v < 0 else ""}{matrix_amount(abs(v))}</td>'
+            for v in values
+        )
+
+    body = []
+    for group in matrix['groups']:
+        if not group['rows']:
+            continue
+        body.append(f'<tr class="expense-group"><th scope="rowgroup" colspan="14">{esc(group["title"])}</th></tr>')
+        for row in group['rows']:
+            body.append(f'<tr><th scope="row" class="quota-sub">{esc(row["label"])}</th>{amount_cells(row["months"])}'
+                        f'<td class="quota-amount"><strong>{matrix_amount(row["total"])}</strong></td></tr>')
+        body.append(f'<tr class="expense-subtotal"><th scope="row">Subtotal</th>{amount_cells(group["subtotal"])}'
+                    f'<td class="quota-amount">{matrix_amount(group["total"])}</td></tr>')
+    if not body:
+        body.append(f'<tr><td colspan="14" class="muted">No hay egresos registrados en {matrix["year"]}.</td></tr>')
+    footer = f'''<tfoot>
+      <tr><th scope="row">Total egresos</th>{amount_cells(matrix['expenses'])}<td class="quota-amount">{matrix_amount(matrix['expenses_total'])}</td></tr>
+      <tr><th scope="row">Ingresos del mes</th>{amount_cells(matrix['income'])}<td class="quota-amount">{matrix_amount(matrix['income_total'])}</td></tr>
+      <tr><th scope="row">Ingresos - egresos</th>{signed_cells(matrix['difference'])}{signed_cells([matrix['difference_total']])}</tr>
+    </tfoot>'''
+    summary = ''.join(
+        f'<div class="metric"><span>{esc(group["title"].split(" (")[0])}</span><strong>{format_money(group["total"])}</strong></div>'
+        for group in matrix['groups']
+    )
+    return page('Egresos por mes', f'''
+    <section class="panel">
+      <div class="section-head"><h2>Egresos por mes — {matrix['year']}</h2>
+        <div class="actions"><a class="button" href="/payment-status?{params}">Matriz de cuotas</a>
+        <a class="button" href="/expense-matrix.pdf?{params}">Descargar PDF</a>
+        <a class="button" href="/expense-matrix.xlsx?{params}">Descargar Excel</a></div>
+      </div>
+      <form class="filters" action="/expense-matrix" method="get">
+        <label>Año <input name="year" type="number" min="2000" max="2100" value="{matrix['year']}" required></label>
+        <button class="button primary">Consultar</button>
+      </form>
+      <p>Cada mes suma los pagos según la <strong>fecha en que salió el dinero</strong>, igual que el flujo de caja. Los salarios se muestran por empleado.
+        Al final se comparan con los ingresos del mes: en verde cuando sobró dinero y en rojo cuando salió más de lo que entró.</p>
+      <div class="summary-grid">{summary}<div class="metric"><span>Promedio mensual de egresos ({matrix['active_months']} meses con egresos)</span><strong>{format_money(matrix['average_expense'])}</strong></div></div>
+      <div class="table-wrap quota-matrix-wrap"><table class="quota-matrix expense-matrix">
+        <thead><tr><th>Rubro</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}<th>Total del año</th></tr></thead>
+        <tbody>{''.join(body)}</tbody>{footer}
+      </table></div>
     </section>''', '/reports')
 
 
@@ -3611,6 +3668,7 @@ def render_reports(conn, query) -> str:
           <div class="section-head">
             <h2>Reportes financieros</h2>
             <a class="button primary" href="/payment-status">Matriz de cuotas por casa</a>
+            <a class="button primary" href="/expense-matrix">Egresos por mes</a>
             <a class="button" href="{report_pdf_url}">Descargar PDF</a>
           </div>
           <form class="filters" method="get" action="/reports">
@@ -4285,6 +4343,24 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                     self.send_html(render_account_statement(conn, query))
                 elif parsed.path == "/reports":
                     self.send_html(render_reports(conn, query))
+                elif parsed.path in {"/expense-matrix", "/expense-matrix.pdf", "/expense-matrix.xlsx"}:
+                    try:
+                        year = int(query.get("year", [str(date.today().year)])[0])
+                    except ValueError:
+                        year = date.today().year
+                    matrix = expense_matrix(conn, year)
+                    if parsed.path.endswith(".pdf"):
+                        self.send_pdf(expense_pdf(matrix), f"egresos-{year}.pdf")
+                    elif parsed.path.endswith(".xlsx"):
+                        content = expense_xlsx(matrix)
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                        self.send_header("Content-Disposition", f"attachment; filename=egresos-{year}.xlsx")
+                        self.send_header("Content-Length", str(len(content)))
+                        self.end_headers()
+                        self.wfile.write(content)
+                    else:
+                        self.send_html(render_expense_matrix(conn, query, matrix))
                 elif parsed.path in {"/payment-status", "/payment-status.pdf", "/payment-status.xlsx"}:
                     matrix = payment_matrix_from_query(conn, query)
                     if parsed.path.endswith(".pdf"):

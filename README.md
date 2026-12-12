@@ -315,3 +315,29 @@ corte aparecen «Por vencer», salvo que ya tengan un pago anticipado registrado
 cubra toda la obligación. Los pendientes incluyen el mes de corte y se muestran
 tanto para el año elegido como acumulados desde el inicio de la casa. El detalle
 de los reportes financieros y su PDF incluyen «Mes pagado» separado de «Fecha».
+
+La matriz muestra el **monto** pagado por mes (un pago de varios meses se reparte
+en partes iguales) o, si falta, la cuota esperada de la casa (`monthly_quota_cents`).
+El parqueo aparece en su propia fila. Las casas con cuota integrada marcan
+Vacaciones, Bono 14 y Aguinaldo «(en cuota)» cuando tienen pagadas todas sus
+cuotas del año hasta el mes de pago al personal (marzo, junio, diciembre).
+
+## Salario y aportes
+
+La pantalla «Salario» (`/payroll-settings`) guarda el sueldo base, la bonificación
+incentivo (Decreto 37-2001), la cantidad de empleados y de casas aportantes. Al
+guardar, crea las vigencias de Salario quincenal, Aguinaldo, Bono 14, Vacaciones y
+sus aportes por casa (sueldo base × empleados ÷ casas; la bonificación no cuenta
+para prestaciones). Los recibos de salario detallan sueldo base + bonificación.
+
+## Egresos por mes
+
+En Reportes, «Egresos por mes» (`/expense-matrix`) agrupa por mes los salarios (por
+empleado), las prestaciones y los servicios y pagos varios, según la fecha de pago,
+y los compara con los ingresos del mes. Se descarga en Excel y PDF.
+
+## Documentación de referencia
+
+- [`docs/referencia/Calculo Torremolinos.xlsx`](docs/referencia/Calculo%20Torremolinos.xlsx):
+  cálculo del costo anual de planilla (salario, Vacaciones, Bono 14, Aguinaldo) y
+  de las cuotas esperadas por casa y mes para 2026 y 2027.

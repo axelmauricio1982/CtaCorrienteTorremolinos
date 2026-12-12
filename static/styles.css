@@ -1467,3 +1467,11 @@ tr:last-child td {
 
 /* La matriz se muestra completa en vertical; solo conserva el scroll horizontal. */
 .table-wrap.quota-matrix-wrap { max-height: none; overflow-y: visible; }
+
+/* Matriz de egresos por mes. */
+.expense-matrix { min-width: 1700px; }
+.expense-matrix th:nth-child(2), .expense-matrix td:nth-child(2) { min-width: 110px; text-align: right; }
+.expense-matrix tbody th { text-align: left; min-width: 260px; }
+.expense-matrix tr.expense-group th { background: #eef3f1; text-align: left; font-weight: 700; }
+.expense-matrix tr.expense-subtotal th, .expense-matrix tr.expense-subtotal td { font-weight: 700; border-top: 1px solid var(--line); }
+.expense-matrix tfoot th { text-align: left; }
