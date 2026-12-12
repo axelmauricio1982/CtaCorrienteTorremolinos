@@ -23,10 +23,11 @@ from email.policy import default as email_default
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
-from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlparse
 
 from torremolinos.db import connect, init_db
-from torremolinos.payment_reports import payment_matrix, matrix_pdf, matrix_xlsx, STATUS_LABELS, CONTRIBUTIONS
+from torremolinos.payment_reports import payment_matrix, matrix_pdf, matrix_xlsx, STATUS_LABELS, CONTRIBUTIONS, contribution_key, contribution_balance, contribution_cell_text
+from torremolinos.payroll import get_payroll_settings, payroll_breakdown, salary_split, sync_payroll_rates
 from torremolinos.periods import parse_periods, movement_months, save_periods, next_periods
 from torremolinos.onedrive import (
     CLIENT_ID as ONEDRIVE_CLIENT_ID,
@@ -42,6 +43,12 @@ RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 
 
 def _git_toplevel(start: Path) -> Path | None:
+    # Buscar la carpeta .git directamente: no depende de que el comando git
+    # responda al abrir la app (al lanzarla con doble clic puede fallar o
+    # tardar, y entonces se abria por error una base antigua dentro de dist/).
+    for folder in (start, *start.parents):
+        if (folder / ".git").exists():
+            return folder.resolve()
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
@@ -140,6 +147,42 @@ MONTHS = {
     11: "noviembre",
     12: "diciembre",
 }
+
+# Conserva la pagina (y filtros) de un listado al guardar, editar o eliminar:
+# cada formulario POST envia "back" con la URL del listado de origen y el
+# servidor redirige a ella. En formularios de edicion/alta se usa la pagina
+# anterior (el listado); en el propio listado, la URL actual.
+RETURN_TO_LIST_SCRIPT = """
+<script>
+(function () {
+  var formPage = /\\/(edit|new)$/.test(location.pathname);
+  var back = location.pathname + location.search;
+  if (formPage) {
+    back = '';
+    try {
+      var ref = new URL(document.referrer);
+      if (ref.origin === location.origin) back = ref.pathname + ref.search;
+    } catch (error) {}
+  }
+  if (!back) return;
+  document.querySelectorAll('form[method="post"], form[method="POST"]').forEach(function (form) {
+    if (form.querySelector('input[name="back"]')) return;
+    var input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = 'back';
+    input.value = back;
+    form.appendChild(input);
+  });
+  if (formPage) {
+    var backPath = back.split('?')[0];
+    document.querySelectorAll('a').forEach(function (link) {
+      if (link.getAttribute('href') === backPath) link.setAttribute('href', back);
+    });
+  }
+})();
+</script>
+"""
+
 
 TABLE_SORT_SCRIPT = """
 <script>
@@ -277,33 +320,105 @@ def whatsapp_url(phone_number: object, message: str) -> str:
     return f"https://web.whatsapp.com/send?phone=502{phone}&text={quote(message)}"
 
 
-def open_url_in_firefox(url: str) -> None:
-    """Open a URL specifically in Firefox on the supported desktop systems."""
+# Cuenta de WhatsApp desde la que se envian los recibos. WhatsApp Web siempre usa
+# la cuenta con sesion abierta en el navegador; este dato se muestra como guia.
+WHATSAPP_SENDER_PHONE = os.environ.get("TORREMOLINOS_WHATSAPP_SENDER", "4980-4582")
+
+
+def whatsapp_browser_name() -> str:
+    """Navegador donde esta vinculada la sesion de WhatsApp Web."""
+    default = "Safari" if sys.platform == "darwin" else "Firefox"
+    return os.environ.get("TORREMOLINOS_WHATSAPP_BROWSER", default).strip() or default
+
+
+SAFARI_WHATSAPP_SCRIPT = """
+on run argv
+  set targetURL to item 1 of argv
+  tell application "Safari"
+    repeat with w in windows
+      try
+        repeat with t in tabs of w
+          set tabURL to ""
+          try
+            set tabURL to URL of t
+          end try
+          if tabURL is not missing value and tabURL contains "web.whatsapp.com" then
+            set URL of t to targetURL
+            set current tab of w to t
+            set index of w to 1
+            activate
+            return "reused"
+          end if
+        end repeat
+      end try
+    end repeat
+  end tell
+  return "none"
+end run
+"""
+
+
+def reuse_safari_whatsapp_tab(url: str) -> bool:
+    """Reutiliza una pestana de WhatsApp Web ya abierta en Safari.
+
+    Devuelve False si no hay pestana o si macOS no permite controlar Safari;
+    en ese caso se abre una pestana nueva como antes.
+    """
+    try:
+        result = subprocess.run(
+            ["/usr/bin/osascript", "-", url],
+            input=SAFARI_WHATSAPP_SCRIPT,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "reused"
+
+
+def open_url_for_whatsapp(url: str) -> None:
+    """Abre WhatsApp Web en el navegador configurado (Safari en macOS)."""
+    browser = whatsapp_browser_name()
+    if sys.platform == "darwin" and browser.casefold() == "safari":
+        if reuse_safari_whatsapp_tab(url):
+            return
     if sys.platform == "darwin":
-        command = ["/usr/bin/open", "-a", "Firefox", url]
+        command = ["/usr/bin/open", "-a", browser, url]
     else:
-        firefox_path = shutil.which("firefox")
-        if sys.platform == "win32" and not firefox_path:
+        browser_path = shutil.which(browser.lower()) or shutil.which(browser)
+        if sys.platform == "win32" and not browser_path and browser.lower() == "firefox":
             candidates = [
                 Path(os.environ.get(variable, "")) / "Mozilla Firefox" / "firefox.exe"
                 for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")
                 if os.environ.get(variable)
             ]
-            firefox_path = next(
+            browser_path = next(
                 (str(candidate) for candidate in candidates if candidate.is_file()), None
             )
-        if not firefox_path:
-            raise ValueError("No se encontro Firefox instalado en este equipo.")
-        command = [firefox_path, url]
+        if not browser_path:
+            if webbrowser.open(url):
+                return
+            raise ValueError(f"No se encontro {browser} instalado en este equipo.")
+        command = [browser_path, url]
     try:
-        subprocess.Popen(
+        result = subprocess.run(
             command,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError as exc:
-        raise ValueError("No fue posible abrir WhatsApp Web en Firefox.") from exc
+            timeout=15,
+        ) if sys.platform == "darwin" else None
+        if result is None:
+            subprocess.Popen(
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        elif result.returncode != 0:
+            raise ValueError(f"No se encontro {browser} instalado en este equipo.")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"No fue posible abrir WhatsApp Web en {browser}.") from exc
 
 
 def receipt_period_months(receipt):
@@ -676,6 +791,19 @@ def build_receipt_pdf(conn, receipt_id: int) -> tuple[bytes, str]:
     return pdf_bytes, receipt_pdf_filename(receipt)
 
 
+CONTRIBUTION_LABELS = dict(CONTRIBUTIONS)
+
+
+def movement_year(movement) -> int:
+    keys = movement.keys()
+    if "period_year" in keys and movement["period_year"]:
+      return int(movement["period_year"])
+    for key in ("movement_date", "issued_date"):
+      if key in keys and movement[key]:
+        return int(str(movement[key])[:4])
+    return date.today().year
+
+
 def receipt_concept_text(movement) -> str:
     if "receipt_text" in movement.keys():
       custom_text = str(movement["receipt_text"] or "").strip()
@@ -683,6 +811,12 @@ def receipt_concept_text(movement) -> str:
         return custom_text
     concept_name = str(movement["concept_name"] or "").strip()
     normalized_name = concept_name.casefold()
+    contribution = contribution_key(concept_name)
+    if movement["direction"] == "INGRESO" and contribution:
+      return (
+        f"Aporte vecinos Torremolinos - {CONTRIBUTION_LABELS[contribution]} "
+        f"correspondiente al año {movement_year(movement)}"
+      )
     annual_concepts = {
         "vacaciones": "Pago de vacaciones.",
         "bono 14": "Pago de Bono 14.",
@@ -702,6 +836,51 @@ def receipt_concept_text(movement) -> str:
 
     description = str(movement["description"] or "").strip()
     return description or concept_name
+
+
+def is_salary_movement(movement) -> bool:
+    return (
+        movement["direction"] == "EGRESO"
+        and "salario" in str(movement["concept_name"] or "").casefold()
+    )
+
+
+def salary_period_label(movement) -> str:
+    movement_day = date.fromisoformat(str(movement["movement_date"])[:10])
+    month = movement["period_month"] or movement_day.month
+    year = movement["period_year"] or movement_day.year
+    if month != movement_day.month or movement_day.day > 15:
+      fortnight = "segunda quincena"
+    else:
+      fortnight = "primera quincena"
+    return f"{fortnight} de {MONTHS[int(month)].lower()} {year}"
+
+
+def salary_breakdown_text(settings, amount_cents: int) -> str:
+    base, bonus = salary_split(settings, amount_cents)
+    return (
+        f"Sueldo base {format_money(base)} + Bonificacion incentivo "
+        f"(Decreto 37-2001) {format_money(bonus)} = {format_money(amount_cents)}"
+    )
+
+
+def movement_receipt_text(conn, movement) -> str:
+    """Texto del recibo; en salarios agrega el detalle sueldo base + bonificacion."""
+    text = receipt_concept_text(movement)
+    if not is_salary_movement(movement):
+      return text
+    custom = str(row_value(movement, "receipt_text", "") or "").strip()
+    if not custom:
+      text = f"Pago de salario por trabajos de porteria - {salary_period_label(movement)}."
+    if "bonificacion" in strip_accents(text).casefold():
+      return text
+    settings = get_payroll_settings(conn)
+    return f"{text}\n{salary_breakdown_text(settings, int(movement['amount_cents']))}"
+
+
+def strip_accents(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", str(value or ""))
+    return "".join(char for char in normalized if not unicodedata.combining(char))
 
 
 def stored_receipt_concept_text(receipt) -> str:
@@ -815,6 +994,7 @@ def page(title: str, body: str, active: str = "/") -> str:
         ("/accounts", "Cuenta corriente"),
         ("/reports", "Reportes"),
         ("/cash-settings", "Saldo inicial"),
+        ("/payroll-settings", "Salario"),
         ("/cashflow", "Flujo de caja"),
         ("/receipts", "Recibos"),
     ]
@@ -840,8 +1020,26 @@ def page(title: str, body: str, active: str = "/") -> str:
   </header>
   <main class="shell">{body}</main>
   {TABLE_SORT_SCRIPT}
+  {RETURN_TO_LIST_SCRIPT}
 </body>
 </html>"""
+
+
+def merge_back_location(location: str, back: str) -> str:
+    """Si el destino es el mismo listado de origen, conserva su pagina y filtros."""
+    if not back or not back.startswith("/") or back.startswith("//"):
+        return location
+    target = urlparse(location)
+    origin = urlparse(back)
+    if origin.path != target.path:
+        return location
+    params = [
+        (key, value)
+        for key, value in parse_qsl(origin.query, keep_blank_values=True)
+        if key not in {"ok", "error", "message", "sync_message"}
+    ]
+    params += parse_qsl(target.query, keep_blank_values=True)
+    return f"{target.path}?{urlencode(params)}" if params else target.path
 
 
 def notice(query: dict[str, list[str]]) -> str:
@@ -1494,6 +1692,24 @@ def close_previous_rate(conn, concept_id: int, employee_id: int | None, valid_fr
         )
 
 
+def is_ordinary_quota_concept(concept) -> bool:
+    return (
+        concept["direction"] == "INGRESO"
+        and strip_accents(concept["name"]).casefold() == "cuota ordinaria residencial"
+    )
+
+
+def property_quota_cents(conn, concept, property_id: int | None) -> int | None:
+    """Cuota mensual propia de la casa para la Cuota ordinaria; None si no aplica."""
+    if not property_id or not is_ordinary_quota_concept(concept):
+      return None
+    row = conn.execute(
+      "SELECT monthly_quota_cents FROM properties WHERE id = ? AND is_deleted = 0",
+      (property_id,),
+    ).fetchone()
+    return int(row["monthly_quota_cents"]) if row else None
+
+
 def get_cash_settings(conn):
     row = conn.execute("SELECT * FROM cash_settings WHERE id = 1").fetchone()
     if row:
@@ -1569,7 +1785,7 @@ def create_receipt(conn, movement_id: int) -> int:
     ).fetchone()[0]
     receipt_no = f"R-{year}-{next_sequence:04d}"
     receipt_month = movement["period_month"] or int(movement["movement_date"][5:7])
-    concept_text = receipt_concept_text(movement)
+    concept_text = movement_receipt_text(conn, movement)
 
     if movement["direction"] == "INGRESO":
         payer_name = movement["owner_name"] or movement["counterparty"] or "Pendiente"
@@ -1878,14 +2094,15 @@ def render_properties(conn, query) -> str:
     rows = "".join(
         f"""
         <tr>
-          <td>Casa {row['house_number']}</td>
-          <td>{esc(row['owner_name'])}</td>
-          <td>{esc(row['phone_number']) or '<span class="muted">Pendiente</span>'}</td>
-          <td>{status_badge(row['whatsapp_enabled'])}</td>
-          <td>{status_badge(row['active'], row['is_deleted'])}</td>
-          <td>{esc_text(row['notes'])}</td>
-          <td>{format_date(row['updated_at'][:10]) if row['updated_at'] else ''}</td>
-          <td>
+          <td class="nowrap" title="Actualizado: {format_date(row['updated_at'][:10]) if row['updated_at'] else 'sin cambios'}"><strong>Casa {row['house_number']}</strong></td>
+          <td class="owner-cell">{esc(row['owner_name'])}</td>
+          <td class="nowrap">{esc(row['phone_number']) or '<span class="muted">Pendiente</span>'}
+            <span class="sub">WhatsApp: {'activo' if row['whatsapp_enabled'] else 'inactivo'}</span></td>
+          <td class="nowrap">{format_money(row['monthly_quota_cents'])}
+            <span class="sub">{'Integrada' if row['integrated_quota'] else 'Ordinaria'}</span></td>
+          <td class="nowrap">{status_badge(row['active'], row['is_deleted'])}</td>
+          <td class="notes-cell"><div class="clamp-2" title="{esc(row['notes'])}">{esc(row['notes']) or '<span class="muted">—</span>'}</div></td>
+          <td class="actions-cell">
             <div class="actions">
               <a class="button small" href="/properties/edit?id={row['id']}">Editar</a>
               <form method="post" action="/properties/delete">
@@ -1899,7 +2116,7 @@ def render_properties(conn, query) -> str:
         for row in properties
     )
     if not rows:
-        rows = '<tr><td colspan="8" class="muted">No hay propiedades registradas.</td></tr>'
+        rows = '<tr><td colspan="7" class="muted">No hay propiedades registradas.</td></tr>'
     return page(
         "Propiedades",
         f"""
@@ -1911,7 +2128,7 @@ def render_properties(conn, query) -> str:
           </div>
           <div class="table-wrap">
             <table class="properties-table">
-              <thead><tr><th>Casa</th><th>Responsable</th><th>No. telefono</th><th>WhatsApp</th><th>Estado</th><th>Notas</th><th>Actualizado</th><th>Acciones</th></tr></thead>
+              <thead><tr><th>Casa</th><th>Responsable</th><th>Telefono</th><th>Cuota</th><th>Estado</th><th>Notas</th><th>Acciones</th></tr></thead>
               <tbody>{rows}</tbody>
             </table>
           </div>
@@ -1963,6 +2180,16 @@ def render_property_form(conn, property_id: int | None = None) -> str:
               <select name="whatsapp_enabled">{active_options(row['whatsapp_enabled'] if row else 0)}</select>
             </label>
             <p class="muted">Al activarlo, los recibos de ingreso de esta casa mostraran el boton para preparar el mensaje en WhatsApp. El envio siempre requiere confirmacion manual.</p>
+            <label>Cuota mensual
+              <input name="monthly_quota" inputmode="decimal" value="{money_input(row['monthly_quota_cents'] if row else 61000)}" required>
+            </label>
+            <p class="muted">Monto que se sugiere al registrar la Cuota ordinaria residencial de esta casa cuando el monto se deja en blanco.</p>
+            <label>Cuota integrada
+              <select name="integrated_quota">
+                <option value="0"{selected_attr(0, row['integrated_quota'] if row else 0)}>No: paga Q 610.00 y los aportes por separado</option>
+                <option value="1"{selected_attr(1, row['integrated_quota'] if row else 0)}>Si: la cuota incluye Vacaciones, Bono 14 y Aguinaldo</option>
+              </select>
+            </label>
             {active_field}
             <label>Notas <textarea name="notes" rows="4">{esc(row['notes'] if row else '')}</textarea></label>
             <div class="actions">
@@ -2279,6 +2506,7 @@ def render_concept_form(conn, concept_id: int | None = None) -> str:
             <label>Frecuencia
               <select name="frequency">
                 <option value="EVENTUAL"{selected_attr('EVENTUAL', row['frequency'] if row else 'EVENTUAL')}>Eventual</option>
+                <option value="QUINCENAL"{selected_attr('QUINCENAL', row['frequency'] if row else '')}>Quincenal</option>
                 <option value="MENSUAL"{selected_attr('MENSUAL', row['frequency'] if row else '')}>Mensual</option>
                 <option value="ANUAL"{selected_attr('ANUAL', row['frequency'] if row else '')}>Anual</option>
               </select>
@@ -2411,6 +2639,14 @@ def period_selector(selected):
 def period_suggestion_script(conn):
     payload = json.dumps(next_periods(conn))
     monthly = json.dumps([str(row['id']) for row in conn.execute("SELECT id FROM concepts WHERE direction='INGRESO' AND frequency='MENSUAL'")])
+    quotas = json.dumps({
+        str(row["id"]): format_money(row["monthly_quota_cents"])
+        for row in conn.execute("SELECT id, monthly_quota_cents FROM properties WHERE is_deleted = 0")
+    })
+    ordinary = json.dumps([
+        str(row["id"]) for row in conn.execute("SELECT id, name, direction FROM concepts WHERE is_deleted = 0")
+        if is_ordinary_quota_concept(row)
+    ])
     return '''<script>
     document.addEventListener('DOMContentLoaded', function () {
       const form = document.querySelector('form[action="/movements"]');
@@ -2438,11 +2674,23 @@ def period_suggestion_script(conn):
         form.elements.period_year.value = next.year;
         hint.textContent = 'Siguiente período según el último pago: ' + months.selectedOptions[0].text + ' ' + next.year + '. Puede modificarlo.';
       }
+      const quotas = QUOTAS;
+      const ordinary = ORDINARY;
+      const amount = form.elements.amount;
+      const defaultPlaceholder = amount.placeholder;
+      function quotaHint() {
+        const house = form.elements.property_id.value;
+        const quota = ordinary.includes(form.elements.concept_id.value) ? quotas[house] : null;
+        amount.placeholder = quota ? 'En blanco usa la cuota de la casa: ' + quota + ' por mes' : defaultPlaceholder;
+      }
       form.elements.property_id.addEventListener('change', suggest);
       form.elements.concept_id.addEventListener('change', suggest);
+      form.elements.property_id.addEventListener('change', quotaHint);
+      form.elements.concept_id.addEventListener('change', quotaHint);
       suggest();
+      quotaHint();
     });
-    </script>'''.replace('HISTORY', payload).replace('MONTHLY', monthly)
+    </script>'''.replace('HISTORY', payload).replace('MONTHLY', monthly).replace('QUOTAS', quotas).replace('ORDINARY', ordinary)
 
 
 def render_movements(conn, query) -> str:
@@ -3209,7 +3457,7 @@ def render_payment_matrix(conn, query, matrix):
             cells.append(f'<td class="quota-{cell["status"]}" title="{esc(tooltip)}">{STATUS_LABELS[cell["status"]]}</td>')
         pending_text = ', '.join(f"{MONTHS[int(period[5:7])].title()} {period[:4]}" for period in row['pending'])
         contribution_cells = ''.join(
-            f'<td class="quota-amount">{format_money(row["contributions"][key]) if row["contributions"][key] else "—"}</td>'
+            f'<td class="quota-amount">{esc(contribution_cell_text(row, key))}</td>'
             for key, _ in CONTRIBUTIONS
         )
         rows.append(f'''<tr><th scope="row">Casa {row['house_number']}</th><td>{esc(row['owner_name'])}</td>{''.join(cells)}{contribution_cells}
@@ -3219,6 +3467,15 @@ def render_payment_matrix(conn, query, matrix):
                 f"<li><strong>Casa {row['house_number']}: {len(row['pending'])} cuotas pendientes.</strong> "
                 f"Meses: {esc(pending_text)}.</li>"
             )
+    balance_rows = ''.join(
+        f"<tr><th scope=\"row\">{esc(item['label'])}</th><td class=\"quota-amount\">{format_money(item['income'])}</td>"
+        f"<td class=\"quota-amount\">{format_money(item['expense'])}</td>"
+        f"<td class=\"quota-amount\">{format_money(item['balance'])}</td></tr>"
+        for item in contribution_balance(conn, matrix['year'], matrix['cutoff'])
+    )
+    contribution_summary = f'''<h3>Aportes de vecinos vs. pagos al personal — {matrix['year']}</h3>
+      <p class="muted">Vacaciones, Bono 14 y Aguinaldo pueden <strong>sumar</strong> (ingreso: aporte de los residentes) o <strong>restar</strong> (egreso: pago al empleado). La diferencia indica cuánto sobra (positivo) o falta por reunir (negativo).</p>
+      <div class="table-wrap"><table><thead><tr><th>Rubro</th><th>Aportado por vecinos (suma, incluye cuota integrada)</th><th>Pagado al personal (resta)</th><th>Diferencia</th></tr></thead><tbody>{balance_rows}</tbody></table></div>'''
     paid_houses = sum(not row['pending'] for row in matrix['rows'])
     warning = f'<p class="notice">Hay {matrix["unassigned"]} pago(s) de cuota sin mes identificado. No se asignan a un mes automáticamente; revise sus movimientos.</p>' if matrix['unassigned'] else ''
     return page('Matriz de cuotas', f'''
@@ -3232,12 +3489,13 @@ def render_payment_matrix(conn, query, matrix):
         <label>Año <input name="year" type="number" min="2000" max="2100" value="{matrix['year']}" required></label>
         <button class="button primary">Consultar</button>
       </form>
-      <p>Inicio del registro: <strong>{MONTHS[int(matrix["start"][5:7])]} de {matrix["start"][:4]}</strong>. Se considera el <strong>mes cubierto</strong> por la cuota ordinaria, aunque el dinero se reciba después. Parqueos y otros cobros no cuentan como cuota. Las columnas Vacaciones, Bono 14 y Aguinaldo suman lo pagado por cada casa en el año por esos aportes.</p>
+      <p>Inicio del registro: <strong>{MONTHS[int(matrix["start"][5:7])]} de {matrix["start"][:4]}</strong>. Se considera el <strong>mes cubierto</strong> por la cuota ordinaria, aunque el dinero se reciba después. Parqueos y otros cobros no cuentan como cuota. Las columnas Vacaciones, Bono 14 y Aguinaldo suman lo pagado por cada casa en el año por esos aportes. Las casas con <strong>cuota integrada</strong> (Q 711.67) los cubren dentro de la cuota: se muestran como «(en cuota)» al llegar el mes de pago al personal — Vacaciones en marzo (Q 244.00), Bono 14 en junio (Q 488.00) y Aguinaldo en diciembre (Q 488.00).</p>
       <p><strong>{paid_houses} de {len(matrix['rows'])} casas sin meses pendientes</strong> al corte {format_date(matrix['cutoff'])}. Los pendientes incluyen el mes del corte; no se calcula recargo ni vencimiento por día.</p>
       <div class="quota-legend"><span class="quota-paid">Pagado</span><span class="quota-pending">Pendiente</span><span class="quota-future">Por vencer</span><span class="quota-outside">Sin historial</span></div>
       <p class="muted">Pagado significa que existe una cuota con pago registrado, no una conciliación de importes. Pase el cursor sobre el pago para ver el recibo y la fecha de recepción. Antes del inicio, «Sin historial» no significa deuda ni pago.</p>
       {warning}
       <div class="table-wrap"><table class="quota-matrix"><thead><tr><th>Casa</th><th>Propietario</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}{''.join(f'<th>{label}</th>' for _, label in CONTRIBUTIONS)}<th>Pendientes del año</th><th>Pendientes acumulados al corte</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+      {contribution_summary}
       <aside class="quota-arrears" aria-label="Casas con varias cuotas pendientes">
         <h3>Casas con más de una cuota pendiente al {format_date(matrix['cutoff'])}</h3>
         {('<ul class="quota-notes">' + ''.join(notes) + '</ul>') if notes else '<p>No hay casas con más de una cuota pendiente al corte.</p>'}
@@ -3643,6 +3901,81 @@ def render_cash_settings(conn, query) -> str:
     )
 
 
+def render_payroll_settings(conn, query) -> str:
+    settings = get_payroll_settings(conn)
+    calc = payroll_breakdown(settings)
+    employees = calc["employees"]
+    houses = calc["houses"]
+
+    def line(label, per_employee, share=None):
+      share_cell = format_money(share) if share is not None else '<span class="muted">—</span>'
+      return f"""
+        <tr>
+          <td>{label}</td>
+          <td class="money">{format_money(per_employee)}</td>
+          <td class="money">{format_money(per_employee * employees)}</td>
+          <td class="money">{share_cell}</td>
+        </tr>"""
+
+    rows = "".join([
+      line("Salario mensual (base + bonificacion)", calc["monthly"]),
+      line(f"Salario quincenal: base {format_money(calc['fortnight_base'])} + bonificacion {format_money(calc['fortnight_bonus'])}", calc["fortnight"]),
+      line("Aguinaldo (diciembre) - un sueldo base", calc["aguinaldo"], calc["share_aguinaldo"]),
+      line("Bono 14 (junio) - un sueldo base", calc["bono14"], calc["share_bono14"]),
+      line("Vacaciones (marzo) - 50% del sueldo base", calc["vacaciones"], calc["share_vacaciones"]),
+    ])
+    share_total = calc["share_aguinaldo"] + calc["share_bono14"] + calc["share_vacaciones"]
+    return page(
+        "Salario",
+        f"""
+        {notice(query)}
+        <section class="split">
+          <form class="panel form-panel" method="post" action="/payroll-settings">
+            <h2>Salario de los empleados</h2>
+            <label>Sueldo base mensual
+              <input name="base_salary" inputmode="decimal" value="{money_input(settings['base_salary_cents'])}" required>
+            </label>
+            <label>Bonificacion incentivo de ley (mensual)
+              <input name="legal_bonus" inputmode="decimal" value="{money_input(settings['legal_bonus_cents'])}" required>
+            </label>
+            <div class="two-cols">
+              <label>Empleados <input name="employee_count" type="number" min="0" value="{settings['employee_count']}" required></label>
+              <label>Casas que aportan <input name="contributing_houses" type="number" min="1" value="{settings['contributing_houses']}" required></label>
+            </div>
+            <label>Vigente desde
+              <input name="valid_from" type="date" value="{esc(settings['valid_from'])}" required>
+            </label>
+            <label>Notas <textarea name="notes" rows="3">{esc(settings['notes'])}</textarea></label>
+            <button class="button primary" type="submit">Guardar y aplicar</button>
+          </form>
+
+          <aside class="panel help-panel">
+            <h2>Como se usa</h2>
+            <p>Al guardar, los montos calculados se registran como vigencias desde la fecha indicada para los conceptos
+              Salario quincenal, Aguinaldo, Bono 14, Vacaciones y sus aportes de vecinos. Los movimientos nuevos los
+              sugieren automaticamente cuando el monto se deja en blanco.</p>
+            <p>La bonificacion incentivo (Decreto 37-2001) se paga con el salario, pero no se incluye en Aguinaldo,
+              Bono 14 ni Vacaciones.</p>
+            <p>El recibo de cada pago de salario detalla el sueldo base y la bonificacion.</p>
+          </aside>
+        </section>
+
+        <section class="panel">
+          <div class="section-head"><h2>Montos calculados</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Concepto</th><th>Por empleado</th><th>Total {employees} empleado(s)</th><th>Aporte por casa ({houses} casas)</th></tr></thead>
+              <tbody>{rows}</tbody>
+              <tfoot><tr><th colspan="3">Total anual de aportes por casa</th><th class="money">{format_money(share_total)}</th></tr></tfoot>
+            </table>
+          </div>
+          <p class="muted">Planilla anual: salarios {format_money(calc['annual_salaries'])} + prestaciones {format_money(calc['annual_benefits'])} = {format_money(calc['annual_salaries'] + calc['annual_benefits'])}.</p>
+        </section>
+        """,
+        "/payroll-settings",
+    )
+
+
 def render_receipts(conn, query) -> str:
     today = date.today()
     start, end, selected_month = period_from_query(query, "", "")
@@ -3762,7 +4095,9 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
         whatsapp_action = (
             f'<button class="button whatsapp" type="button" '
             f'onclick="prepareWhatsApp(this, {receipt_id}, \'/receipt/{receipt_id}.pdf\')">'
-            'Descargar PDF y abrir WhatsApp en Firefox</button>'
+            f'Descargar PDF y abrir WhatsApp en {esc(whatsapp_browser_name())}</button>'
+            f'<span class="muted">Enviar desde WhatsApp {esc(WHATSAPP_SENDER_PHONE)} '
+            f'a {esc(receipt["phone_number"])}</span>'
         )
     return f"""<!doctype html>
 <html lang="es">
@@ -3849,14 +4184,14 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
       downloadReceipt(pdfUrl);
       button.disabled = true;
       var originalText = button.textContent;
-      button.textContent = 'Abriendo Firefox...';
+      button.textContent = 'Abriendo WhatsApp...';
       try {{
         var response = await fetch('/receipt/whatsapp', {{
           method: 'POST',
           headers: {{'Content-Type': 'application/x-www-form-urlencoded'}},
           body: new URLSearchParams({{receipt_id: receiptId}})
         }});
-        if (!response.ok) throw new Error('No se pudo abrir Firefox.');
+        if (!response.ok) throw new Error((await response.text()).replace(/<[^>]*>/g, ' ').trim().slice(0, 300) || 'No se pudo abrir WhatsApp Web.');
       }} catch (error) {{
         window.alert(error.message);
       }} finally {{
@@ -3950,6 +4285,8 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                   self.send_pdf(pdf_bytes, filename)
                 elif parsed.path == "/cash-settings":
                     self.send_html(render_cash_settings(conn, query))
+                elif parsed.path == "/payroll-settings":
+                    self.send_html(render_payroll_settings(conn, query))
                 elif parsed.path == "/onedrive":
                     self.send_html(render_onedrive_settings(conn, query))
                 elif parsed.path == "/cashflow":
@@ -3976,6 +4313,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         data = self.read_form()
+        self._back = data.get("back", "") if isinstance(data.get("back", ""), str) else ""
         try:
             if parsed.path == "/onedrive/login":
                 start_device_login(ONEDRIVE_TOKEN_CACHE)
@@ -4039,6 +4377,9 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                 elif parsed.path == "/cash-settings":
                     self.update_cash_settings(conn, data)
                     self.redirect("/cash-settings?ok=1")
+                elif parsed.path == "/payroll-settings":
+                    self.update_payroll_settings(conn, data)
+                    self.redirect("/payroll-settings?ok=1")
                 elif parsed.path == "/movements":
                     receipt_id = self.add_movement(conn, data)
                     if receipt_id:
@@ -4098,7 +4439,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
         url = whatsapp_url(
             receipt["phone_number"], receipt_whatsapp_message(receipt)
         )
-        open_url_in_firefox(url)
+        open_url_for_whatsapp(url)
 
     def update_receipt(self, conn, data) -> None:
         receipt_id = parse_int(data.get("receipt_id"))
@@ -4172,15 +4513,17 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
             """
             INSERT INTO properties (
                 house_number, owner_name, phone_number, whatsapp_enabled,
-                notes, updated_at, created_by, updated_by
+                integrated_quota, monthly_quota_cents, notes, updated_at, created_by, updated_by
             )
-            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)
             """,
             (
                 parse_int(data.get("house_number")),
                 data.get("owner_name", ""),
                 phone_number,
                 whatsapp_enabled,
+                1 if parse_int(data.get("integrated_quota")) else 0,
+                parse_money(data.get("monthly_quota") or "610"),
                 data.get("notes", ""),
                 CURRENT_USER,
                 CURRENT_USER,
@@ -4200,6 +4543,8 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                 owner_name = ?,
                 phone_number = ?,
                 whatsapp_enabled = ?,
+                integrated_quota = ?,
+                monthly_quota_cents = ?,
                 active = ?,
                 notes = ?,
                 updated_at = CURRENT_TIMESTAMP,
@@ -4212,6 +4557,8 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                 data.get("owner_name", ""),
                 phone_number,
                 whatsapp_enabled,
+                1 if parse_int(data.get("integrated_quota")) else 0,
+                parse_money(data.get("monthly_quota") or "610"),
                 parse_int(data.get("active")) or 0,
                 data.get("notes", ""),
                 CURRENT_USER,
@@ -4452,6 +4799,36 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
             (CURRENT_USER, parse_int(data.get("id"))),
         )
 
+    def update_payroll_settings(self, conn, data) -> None:
+        get_payroll_settings(conn)
+        employee_count = parse_int(data.get("employee_count"))
+        houses = parse_int(data.get("contributing_houses"))
+        if employee_count is None or employee_count < 0:
+            raise ValueError("Ingrese la cantidad de empleados.")
+        if not houses or houses < 1:
+            raise ValueError("Ingrese la cantidad de casas que aportan.")
+        valid_from = data.get("valid_from") or date.today().isoformat()
+        date.fromisoformat(valid_from)
+        conn.execute(
+            """
+            UPDATE payroll_settings
+            SET base_salary_cents = ?, legal_bonus_cents = ?, employee_count = ?,
+                contributing_houses = ?, valid_from = ?, notes = ?,
+                updated_at = CURRENT_TIMESTAMP, updated_by = ?
+            WHERE id = 1
+            """,
+            (
+                parse_money(data.get("base_salary")),
+                parse_money(data.get("legal_bonus")),
+                employee_count,
+                houses,
+                valid_from,
+                data.get("notes", ""),
+                CURRENT_USER,
+            ),
+        )
+        sync_payroll_rates(conn, valid_from, CURRENT_USER)
+
     def update_cash_settings(self, conn, data) -> None:
         conn.execute(
             """
@@ -4529,7 +4906,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
               payer_name,
               receiver_name,
               amount_to_words(movement["amount_cents"]),
-              receipt_concept_text(movement),
+              movement_receipt_text(conn, movement),
               CURRENT_USER,
               receipt["id"],
             ),
@@ -4560,10 +4937,11 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
           if amount_raw:
             amount_cents = parse_money(amount_raw)
           else:
-            rate = current_rate(conn, concept_id, employee_id, movement_date)
-            if not rate:
+            quota = property_quota_cents(conn, concept, parse_int(data.get("property_id")))
+            rate = None if quota is not None else current_rate(conn, concept_id, employee_id, movement_date)
+            if quota is None and not rate:
               raise ValueError("El concepto no tiene una vigencia activa para esa fecha; ingrese el monto manualmente.")
-            amount_cents = rate["amount_cents"] * max(1, len(months))
+            amount_cents = (quota if quota is not None else rate["amount_cents"]) * max(1, len(months))
           conn.execute(
             """
             UPDATE movements
@@ -4668,14 +5046,15 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
         if amount_raw:
             amount_cents = parse_money(amount_raw)
         else:
-            rate = current_rate(conn, concept_id, employee_id, movement_date)
-            if not rate:
+            quota = property_quota_cents(conn, concept, property_id)
+            rate = None if quota is not None else current_rate(conn, concept_id, employee_id, movement_date)
+            if quota is None and not rate:
               raise ValueError(
                 f"El concepto '{concept['name']}' no tiene una vigencia activa para "
                 "esa fecha. Seleccione Cuota ordinaria residencial para registrar "
                 "el pago mensual o ingrese el monto manualmente para un servicio variable."
               )
-            amount_cents = rate["amount_cents"] * max(1, len(months))
+            amount_cents = (quota if quota is not None else rate["amount_cents"]) * max(1, len(months))
         cursor = conn.execute(
             """
             INSERT INTO movements (
@@ -4790,6 +5169,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def redirect(self, location: str):
+        location = merge_back_location(location, getattr(self, "_back", ""))
         self.send_response(303)
         self.send_header("Location", location)
         self.end_headers()

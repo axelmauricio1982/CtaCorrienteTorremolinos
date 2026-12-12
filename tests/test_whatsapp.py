@@ -71,7 +71,7 @@ class WhatsAppTests(unittest.TestCase):
             receipt_id = app.create_receipt(conn, int(movement_id))
             enabled_page = app.render_receipt(conn, receipt_id)
             handler = object.__new__(app.TorremolinosHandler)
-            with patch("app.open_url_in_firefox") as open_firefox:
+            with patch("app.open_url_for_whatsapp") as open_firefox:
                 handler.open_receipt_whatsapp(conn, {"receipt_id": str(receipt_id)})
                 opened_url = open_firefox.call_args.args[0]
             conn.execute(
@@ -79,11 +79,12 @@ class WhatsAppTests(unittest.TestCase):
             )
             disabled_page = app.render_receipt(conn, receipt_id)
 
-        self.assertIn("Descargar PDF y abrir WhatsApp en Firefox", enabled_page)
+        self.assertIn("Descargar PDF y abrir WhatsApp en", enabled_page)
         self.assertIn("prepareWhatsApp(this,", enabled_page)
+        self.assertIn("Enviar desde WhatsApp 4980-4582", enabled_page)
         self.assertIn("fetch('/receipt/whatsapp'", enabled_page)
         self.assertIn("web.whatsapp.com/send?phone=50252232471", opened_url)
-        self.assertNotIn("Descargar PDF y abrir WhatsApp en Firefox", disabled_page)
+        self.assertNotIn("Descargar PDF y abrir WhatsApp en", disabled_page)
 
     def test_normalizes_supported_guatemalan_phone_formats(self):
         self.assertEqual(app.normalize_phone_number("5841 - 0466"), "5841-0466")

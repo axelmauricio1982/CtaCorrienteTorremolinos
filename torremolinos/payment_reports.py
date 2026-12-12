@@ -7,6 +7,22 @@ import unicodedata
 
 CONTRIBUTIONS = (('vacaciones', 'Vacaciones'), ('bono14', 'Bono 14'), ('aguinaldo', 'Aguinaldo'))
 
+# Casas con cuota integrada (Q711.67 = Q610.00 + Q101.67): el excedente anual
+# (Q1,220) cubre estos aportes. Se reconocen al llegar el mes en que se paga al
+# personal: Vacaciones en marzo, Bono 14 en junio y Aguinaldo en diciembre.
+INTEGRATED_AMOUNTS = {'vacaciones': 24400, 'bono14': 48800, 'aguinaldo': 48800}
+INTEGRATED_DUE_MONTHS = {'vacaciones': 3, 'bono14': 6, 'aguinaldo': 12}
+
+
+def integrated_contributions(year, cutoff):
+    """Aportes cubiertos por la cuota integrada ya vencidos al corte."""
+    cutoff_date = date.fromisoformat(cutoff)
+    return {
+        key: INTEGRATED_AMOUNTS[key]
+        for key, month in INTEGRATED_DUE_MONTHS.items()
+        if (year, month) <= (cutoff_date.year, cutoff_date.month)
+    }
+
 
 def contribution_key(concept_name):
     """Clasifica un concepto de ingreso como aporte de vacaciones, Bono 14 o aguinaldo."""
@@ -18,6 +34,36 @@ def contribution_key(concept_name):
     if 'aguinaldo' in text:
         return 'aguinaldo'
     return None
+
+
+def contribution_balance(conn, year, cutoff):
+    """Aportes de vecinos (INGRESO, suman) frente a pagos a empleados (EGRESO, restan).
+
+    Un mismo rubro anual (Vacaciones, Bono 14, Aguinaldo) puede aparecer como
+    ingreso, cuando los residentes aportan, y como egreso, cuando se paga al
+    personal. La diferencia indica cuanto falta por reunir o cuanto sobra.
+    """
+    totals = {key: {'key': key, 'label': label, 'income': 0, 'expense': 0} for key, label in CONTRIBUTIONS}
+    for item in conn.execute('''
+        SELECT c.name AS concept_name, m.direction, m.amount_cents
+        FROM movements m JOIN concepts c ON c.id=m.concept_id
+        WHERE m.active=1 AND m.is_deleted=0 AND m.movement_date<=?
+          AND COALESCE(m.period_year, CAST(substr(m.movement_date,1,4) AS INTEGER))=?
+    ''', (cutoff, year)).fetchall():
+        key = contribution_key(item['concept_name'])
+        if key:
+            side = 'income' if item['direction'] == 'INGRESO' else 'expense'
+            totals[key][side] += item['amount_cents']
+    integrated_houses = conn.execute(
+        "SELECT COUNT(*) FROM properties WHERE active=1 AND is_deleted=0 AND integrated_quota=1"
+    ).fetchone()[0]
+    for key, cents in integrated_contributions(year, cutoff).items():
+        totals[key]['income'] += cents * integrated_houses
+        totals[key]['integrated'] = cents * integrated_houses
+    for item in totals.values():
+        item.setdefault('integrated', 0)
+        item['balance'] = item['income'] - item['expense']
+    return list(totals.values())
 
 
 def format_quetzales(cents):
@@ -34,7 +80,7 @@ def payment_matrix(conn, year, cutoff, property_id=None):
     cutoff_period = cutoff_date.strftime('%Y-%m')
     start = conn.execute('SELECT start_period FROM payment_tracking_settings WHERE id=1').fetchone()['start_period']
     properties = conn.execute('''
-        SELECT p.id, p.house_number, p.owner_name,
+        SELECT p.id, p.house_number, p.owner_name, p.integrated_quota,
                COALESCE(b.start_period, ?) AS start_period, b.notes
         FROM properties p LEFT JOIN property_payment_baselines b ON b.property_id=p.id
         WHERE p.active=1 AND p.is_deleted=0 AND (? IS NULL OR p.id=?)
@@ -89,13 +135,24 @@ def payment_matrix(conn, year, cutoff, property_id=None):
                 pending.append(period)
             yy, mm = (yy + 1, 1) if mm == 12 else (yy, mm + 1)
         totals = contributions.get(prop['id'], {})
+        integrated = integrated_contributions(year, cutoff) if prop['integrated_quota'] else {}
         rows.append({**dict(prop), 'cells': cells, 'pending': pending,
                      'contributions': {key: totals.get(key, 0) for key, _ in CONTRIBUTIONS},
+                     'integrated': {key: integrated.get(key, 0) for key, _ in CONTRIBUTIONS},
                      'year_pending': sum(cell['status']=='pending' for cell in cells)})
     return {'year': year, 'cutoff': cutoff, 'start': start, 'rows': rows, 'unassigned': len(unassigned)}
 
 
 STATUS_LABELS = {'paid': 'Pagado', 'pending': 'Pendiente', 'future': 'Por vencer', 'outside': 'Sin historial'}
+
+
+def contribution_cell_text(row, key, empty='—'):
+    """Texto de la columna de aporte: pagos directos y/o lo cubierto en la cuota."""
+    direct = row['contributions'][key]
+    integrated = row.get('integrated', {}).get(key, 0)
+    if integrated:
+        return f"{format_quetzales(direct + integrated)} (en cuota)"
+    return format_quetzales(direct) if direct else empty
 
 
 def matrix_export_rows(matrix):
@@ -104,7 +161,7 @@ def matrix_export_rows(matrix):
     for row in matrix['rows']:
         rows.append([row['house_number'], row['owner_name'],
                      *[STATUS_LABELS[cell['status']] for cell in row['cells']],
-                     *[format_quetzales(row['contributions'][key]) for key, _ in CONTRIBUTIONS],
+                     *[contribution_cell_text(row, key, format_quetzales(0)) for key, _ in CONTRIBUTIONS],
                      row['year_pending'], len(row['pending'])])
     return rows
 
@@ -153,7 +210,7 @@ def matrix_pdf(matrix):
     small = styles['BodyText'].clone('matrix-small')
     small.fontSize, small.leading = 7, 9
     table_rows = [[Paragraph(escape(str(value)), small) for value in row] for row in matrix_export_rows(matrix)]
-    table = Table(table_rows, colWidths=[32, 115] + [52]*12 + [60]*3 + [70, 100], repeatRows=1)
+    table = Table(table_rows, colWidths=[32, 115] + [50]*12 + [72]*3 + [64, 90], repeatRows=1)
     commands = [('BACKGROUND', (0,0), (-1,0), colors.HexColor('#eef3f1')), ('GRID', (0,0), (-1,-1), .3, colors.HexColor('#d9e2de')), ('VALIGN', (0,0), (-1,-1), 'TOP')]
     for index, row in enumerate(matrix['rows'], 1):
         for month, cell in enumerate(row['cells'], 2):

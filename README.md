@@ -24,10 +24,20 @@ Incluye funcionalidades para:
 
 Cada propiedad tiene un numero de telefono y un control **Activo/Inactivo** para
 WhatsApp. Cuando esta activo, los recibos de ingreso asociados a esa casa
-muestran el boton **Descargar PDF y abrir WhatsApp en Firefox**, que descarga el
-recibo y abre WhatsApp Web en Firefox directamente en la conversacion del
-destinatario, con el texto listo. Esto no depende del navegador predeterminado;
-Firefox debe estar instalado y conservar la sesion de WhatsApp Web vinculada.
+muestran el boton **Descargar PDF y abrir WhatsApp en Safari**, que descarga el
+recibo y abre WhatsApp Web en Safari directamente en la conversacion del
+destinatario, con el texto listo. El envio se hace desde la cuenta de WhatsApp
+**4980-4582**, que debe tener su sesion de WhatsApp Web abierta en Safari
+(WhatsApp Web siempre usa la cuenta vinculada en ese navegador).
+
+Si WhatsApp Web ya esta abierto en alguna pestana de Safari, el sistema reutiliza
+esa pestana (la lleva al chat del residente) en lugar de abrir una nueva. La
+primera vez macOS pedira permiso para que Torremolinos controle Safari; si se
+niega, se abre una pestana nueva como antes.
+
+En Windows y Linux se usa Firefox. Se puede cambiar con las variables de entorno
+`TORREMOLINOS_WHATSAPP_BROWSER` (navegador) y `TORREMOLINOS_WHATSAPP_SENDER`
+(numero remitente que se muestra como guia).
 
 Por seguridad, el mensaje no se envia automaticamente. Despues de pulsar el
 boton solo debes adjuntar el PDF descargado y confirmar el envio. La casa 1

@@ -41,8 +41,8 @@ class PeriodTests(unittest.TestCase):
 
     def test_blank_amount_multiplies_rate_but_explicit_total_does_not(self):
         _, movement = self.add(['9', '10'], amount='')
-        rate = app.current_rate(self.conn, self.concept, None, '2026-10-10')
-        self.assertEqual(movement['amount_cents'], rate['amount_cents'] * 2)
+        quota = self.conn.execute('SELECT monthly_quota_cents FROM properties WHERE id=?', (movement['property_id'],)).fetchone()[0]
+        self.assertEqual(movement['amount_cents'], quota * 2)
 
     def test_suggestion_handles_year_boundary_and_deleted_payments(self):
         _, old = self.add(['8'])

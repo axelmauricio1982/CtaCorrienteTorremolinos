@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS properties (
     owner_name TEXT NOT NULL,
     phone_number TEXT NOT NULL DEFAULT '',
     whatsapp_enabled INTEGER NOT NULL DEFAULT 0 CHECK (whatsapp_enabled IN (0, 1)),
+    integrated_quota INTEGER NOT NULL DEFAULT 0 CHECK (integrated_quota IN (0, 1)),
+    monthly_quota_cents INTEGER NOT NULL DEFAULT 61000 CHECK (monthly_quota_cents >= 0),
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
     is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
     notes TEXT NOT NULL DEFAULT '',
@@ -41,7 +43,7 @@ CREATE TABLE IF NOT EXISTS concepts (
     name TEXT NOT NULL UNIQUE,
     direction TEXT NOT NULL CHECK (direction IN ('INGRESO', 'EGRESO')),
     amount_mode TEXT NOT NULL DEFAULT 'VARIABLE' CHECK (amount_mode IN ('FIJO', 'VARIABLE', 'CALCULADO')),
-    frequency TEXT NOT NULL DEFAULT 'EVENTUAL' CHECK (frequency IN ('MENSUAL', 'ANUAL', 'EVENTUAL')),
+    frequency TEXT NOT NULL DEFAULT 'EVENTUAL' CHECK (frequency IN ('QUINCENAL', 'MENSUAL', 'ANUAL', 'EVENTUAL')),
     suggested_month_start INTEGER CHECK (suggested_month_start BETWEEN 1 AND 12),
     suggested_month_end INTEGER CHECK (suggested_month_end BETWEEN 1 AND 12),
     requires_receipt INTEGER NOT NULL DEFAULT 0,
@@ -188,6 +190,20 @@ CREATE TABLE IF NOT EXISTS property_payment_baselines (
     updated_by TEXT NOT NULL DEFAULT 'ADM'
 );
 
+CREATE TABLE IF NOT EXISTS payroll_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    base_salary_cents INTEGER NOT NULL CHECK (base_salary_cents >= 0),
+    legal_bonus_cents INTEGER NOT NULL DEFAULT 25000 CHECK (legal_bonus_cents >= 0),
+    employee_count INTEGER NOT NULL DEFAULT 2 CHECK (employee_count >= 0),
+    contributing_houses INTEGER NOT NULL DEFAULT 15 CHECK (contributing_houses >= 1),
+    valid_from TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by TEXT NOT NULL DEFAULT 'ADM' CHECK (length(created_by) <= 5),
+    updated_by TEXT NOT NULL DEFAULT 'ADM' CHECK (length(updated_by) <= 5)
+);
+
 CREATE TABLE IF NOT EXISTS cash_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     opening_balance_cents INTEGER NOT NULL DEFAULT 0 CHECK (opening_balance_cents >= 0),
@@ -329,7 +345,7 @@ CONCEPTS = [
         "name": "Salario quincenal",
         "direction": "EGRESO",
         "amount_mode": "FIJO",
-        "frequency": "EVENTUAL",
+        "frequency": "QUINCENAL",
         "suggested_month_start": None,
         "suggested_month_end": None,
         "requires_receipt": 1,
@@ -361,6 +377,7 @@ def init_db(db_path: str | Path) -> None:
 
     with connect(path) as conn:
         conn.executescript(SCHEMA)
+        migrate_concept_frequencies(conn)
         migrate_schema(conn)
         seed_properties(conn)
         seed_employees(conn)
@@ -374,6 +391,46 @@ def init_db(db_path: str | Path) -> None:
             FROM properties WHERE house_number = 3
         """)
         conn.execute("PRAGMA optimize")
+
+
+LEGACY_FREQUENCY_CHECK = "CHECK (frequency IN ('MENSUAL', 'ANUAL', 'EVENTUAL'))"
+CONCEPT_FREQUENCY_CHECK = "CHECK (frequency IN ('QUINCENAL', 'MENSUAL', 'ANUAL', 'EVENTUAL'))"
+
+
+def migrate_concept_frequencies(conn: sqlite3.Connection) -> None:
+    """Permite la frecuencia QUINCENAL en bases creadas antes de existir.
+
+    SQLite no modifica un CHECK existente, por lo que se reconstruye la tabla
+    conservando ids, datos y la definicion actual de columnas.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'concepts'"
+    ).fetchone()
+    if not row or "QUINCENAL" in row["sql"] or LEGACY_FREQUENCY_CHECK not in row["sql"]:
+        return
+    new_sql = row["sql"].replace(LEGACY_FREQUENCY_CHECK, CONCEPT_FREQUENCY_CHECK)
+    new_sql = new_sql.replace("CREATE TABLE concepts", "CREATE TABLE concepts__new", 1)
+    new_sql = new_sql.replace('CREATE TABLE "concepts"', "CREATE TABLE concepts__new", 1)
+    columns = ", ".join(
+        f'"{column["name"]}"' for column in conn.execute("PRAGMA table_info(concepts)")
+    )
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN")
+        conn.execute(new_sql)
+        conn.execute(f"INSERT INTO concepts__new ({columns}) SELECT {columns} FROM concepts")
+        conn.execute("DROP TABLE concepts")
+        conn.execute("ALTER TABLE concepts__new RENAME TO concepts")
+        problems = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if problems:
+            raise sqlite3.IntegrityError("La migracion de conceptos rompe referencias.")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 def migrate_schema(conn: sqlite3.Connection) -> None:
@@ -392,6 +449,13 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     whatsapp_column_added = add_column_if_missing(
         conn, "properties", "whatsapp_enabled", "INTEGER NOT NULL DEFAULT 0"
     )
+    # Casas cuya cuota mensual (Q711.67) ya incluye Vacaciones, Bono 14 y Aguinaldo.
+    add_column_if_missing(conn, "properties", "integrated_quota", "INTEGER NOT NULL DEFAULT 0")
+    # Monto mensual que paga cada casa (Q610 ordinaria; otras casas tienen montos propios).
+    if add_column_if_missing(
+        conn, "properties", "monthly_quota_cents", "INTEGER NOT NULL DEFAULT 61000"
+    ):
+        conn.execute("UPDATE properties SET monthly_quota_cents = 71167 WHERE integrated_quota = 1")
 
     for table in (
         "properties",
