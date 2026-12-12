@@ -34,6 +34,11 @@ class ExpenseMatrixTests(unittest.TestCase):
         employee = self.conn.execute("SELECT id, name FROM employees ORDER BY id LIMIT 1").fetchone()
         self.move("Salario quincenal", 212614, "2026-11-15", employee=employee["id"])
         self.move("Salario quincenal", 212614, "2026-11-30", employee=employee["id"])
+        # Segunda quincena de octubre pagada el 2 de noviembre: cuenta en octubre.
+        self.conn.execute(
+            """INSERT INTO movements (movement_date, direction, concept_id, employee_id, amount_cents, period_month, period_year)
+               VALUES ('2026-11-02', 'EGRESO', ?, ?, 212614, 10, 2026)""",
+            (self.concept("Salario quincenal"), employee["id"]))
         self.move("Aguinaldo", 400228, "2026-12-15", employee=employee["id"])
         self.move("Electricidad", 11000, "2026-11-30")
         self.move("Electricidad", 99999, "2026-11-30", deleted=1)
@@ -44,6 +49,7 @@ class ExpenseMatrixTests(unittest.TestCase):
         salary = groups["salarios"]["rows"][0]
         self.assertEqual(salary["label"], f"Salario - {employee['name']}")
         self.assertEqual(salary["months"][10], 425228)
+        self.assertEqual(salary["months"][9], 212614)
         self.assertEqual(groups["prestaciones"]["rows"][0]["months"][11], 400228)
         self.assertEqual(groups["varios"]["total"], 11000)
         self.assertEqual(matrix["expenses"][10], 436228)

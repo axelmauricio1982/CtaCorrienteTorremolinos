@@ -3577,7 +3577,7 @@ def render_expense_matrix(conn, query, matrix):
         <label>Año <input name="year" type="number" min="2000" max="2100" value="{matrix['year']}" required></label>
         <button class="button primary">Consultar</button>
       </form>
-      <p>Cada mes suma los pagos según la <strong>fecha en que salió el dinero</strong>, igual que el flujo de caja. Los salarios se muestran por empleado.
+      <p>Los <strong>salarios</strong> se agrupan por el <strong>mes trabajado</strong> (período del pago), por empleado: la segunda quincena pagada a inicios del mes siguiente cuenta en el mes que corresponde. Los demás egresos y los ingresos se agrupan por la <strong>fecha del pago</strong>, igual que el flujo de caja.
         Al final se comparan con los ingresos del mes: en verde cuando sobró dinero y en rojo cuando salió más de lo que entró.</p>
       <div class="summary-grid">{summary}<div class="metric"><span>Promedio mensual de egresos ({matrix['active_months']} meses con egresos)</span><strong>{format_money(matrix['average_expense'])}</strong></div></div>
       <div class="table-wrap quota-matrix-wrap"><table class="quota-matrix expense-matrix">

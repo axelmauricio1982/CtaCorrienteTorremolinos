@@ -333,8 +333,8 @@ para prestaciones). Los recibos de salario detallan sueldo base + bonificación.
 ## Egresos por mes
 
 En Reportes, «Egresos por mes» (`/expense-matrix`) agrupa por mes los salarios (por
-empleado), las prestaciones y los servicios y pagos varios, según la fecha de pago,
-y los compara con los ingresos del mes. Se descarga en Excel y PDF.
+empleado, según el mes trabajado), las prestaciones y los servicios y pagos varios
+(según la fecha de pago), y los compara con los ingresos del mes. Se descarga en Excel y PDF.
 
 ## Documentación de referencia
 

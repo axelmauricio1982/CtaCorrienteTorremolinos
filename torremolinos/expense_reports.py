@@ -1,7 +1,7 @@
 """Matriz de egresos por mes: salarios, prestaciones y pagos varios.
 
-Los montos se agrupan por la fecha del movimiento (cuando sale el dinero),
-igual que el flujo de caja.
+Los salarios se agrupan por el mes trabajado (periodo del pago); el resto de
+egresos y los ingresos, por la fecha del movimiento (salida o entrada de caja).
 """
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -39,22 +39,46 @@ def _monthly_totals(conn, year, direction):
     return totals
 
 
+def _expense_items(conn, year):
+    """Egresos del año con su mes: salarios por mes trabajado, el resto por fecha de pago.
+
+    El mes trabajado de un salario sale de los periodos del movimiento; si no tiene,
+    de la fecha de pago. Un pago de varios periodos se reparte en partes iguales.
+    """
+    periods = {}
+    for row in conn.execute('SELECT movement_id, year, month FROM movement_periods ORDER BY year, month').fetchall():
+        periods.setdefault(row['movement_id'], []).append((row['year'], row['month']))
+    items = []
+    for movement in conn.execute(
+        """SELECT m.id, m.movement_date, m.period_month, m.period_year, m.amount_cents,
+                  c.name AS concept_name, e.name AS employee_name
+           FROM movements m
+           JOIN concepts c ON c.id = m.concept_id
+           LEFT JOIN employees e ON e.id = m.employee_id
+           WHERE m.active = 1 AND m.is_deleted = 0 AND m.direction = 'EGRESO'"""
+    ).fetchall():
+        paid_on = (int(movement['movement_date'][:4]), int(movement['movement_date'][5:7]))
+        if _group_for(movement['concept_name']) == 'salarios':
+            worked = periods.get(movement['id'])
+            if not worked and movement['period_month']:
+                worked = [(movement['period_year'] or paid_on[0], movement['period_month'])]
+            months = worked or [paid_on]
+        else:
+            months = [paid_on]
+        share, rest = divmod(movement['amount_cents'], len(months))
+        for index, (item_year, month) in enumerate(months):
+            if item_year == year:
+                items.append({'concept_name': movement['concept_name'],
+                              'employee_name': movement['employee_name'], 'month': month,
+                              'cents': share + (rest if index == 0 else 0), 'payments': 1})
+    return items
+
+
 def expense_matrix(conn, year):
     if not 2000 <= year <= 2100:
         raise ValueError('El año debe estar entre 2000 y 2100.')
     lines = {}
-    for item in conn.execute(
-        """SELECT c.name AS concept_name, e.name AS employee_name,
-                  CAST(substr(m.movement_date, 6, 2) AS INTEGER) AS month,
-                  SUM(m.amount_cents) AS cents, COUNT(*) AS payments
-           FROM movements m
-           JOIN concepts c ON c.id = m.concept_id
-           LEFT JOIN employees e ON e.id = m.employee_id
-           WHERE m.active = 1 AND m.is_deleted = 0 AND m.direction = 'EGRESO'
-             AND substr(m.movement_date, 1, 4) = ?
-           GROUP BY c.name, e.name, month""",
-        (f'{year:04d}',),
-    ).fetchall():
+    for item in _expense_items(conn, year):
         group = _group_for(item['concept_name'])
         if group == 'salarios':
             label = f"Salario - {item['employee_name'] or 'Sin empleado'}"
@@ -112,7 +136,7 @@ def _signed(cents):
 
 def expense_xlsx(matrix):
     rows = [['Egresos por mes', matrix['year']],
-            ['Montos agrupados por la fecha del pago (salida de caja).'], [],
+            ['Salarios agrupados por el mes trabajado (periodo); demás egresos e ingresos por la fecha del pago.'], [],
             *expense_export_rows(matrix)]
 
     def column(number):
@@ -162,7 +186,7 @@ def expense_pdf(matrix):
             commands.append(('BACKGROUND', (0, index), (-1, index), colors.HexColor('#f5f5f5')))
     table.setStyle(TableStyle(commands))
     story = [Paragraph(f"Egresos por mes — {matrix['year']}", styles['Title']),
-             Paragraph('Montos agrupados por la fecha del pago (salida de caja).', styles['BodyText']),
+             Paragraph('Salarios agrupados por el mes trabajado (periodo); demás egresos e ingresos por la fecha del pago.', styles['BodyText']),
              Spacer(1, 12), table]
     SimpleDocTemplate(output, pagesize=landscape(A3), leftMargin=25, rightMargin=25).build(story)
     return output.getvalue()
