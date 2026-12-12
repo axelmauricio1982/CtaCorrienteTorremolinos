@@ -1458,3 +1458,12 @@ tr:last-child td {
 .quota-arrears h3 { margin: 0 0 10px; }
 .quota-notes { padding-left: 22px; }
 .quota-notes li + li { margin-top: 10px; }
+
+/* Matriz de cuotas con montos (estilo hoja de cálculo). */
+.quota-matrix td.quota-amount { text-align: right; font-variant-numeric: tabular-nums; }
+.quota-matrix tr.quota-row-parking th, .quota-matrix tr.quota-row-parking td { font-style: italic; }
+.quota-matrix th.quota-sub { padding-left: 28px; }
+.quota-matrix tfoot th, .quota-matrix tfoot td { font-weight: 700; border-top: 2px solid var(--line); background: var(--surface); }
+
+/* La matriz se muestra completa en vertical; solo conserva el scroll horizontal. */
+.table-wrap.quota-matrix-wrap { max-height: none; overflow-y: visible; }

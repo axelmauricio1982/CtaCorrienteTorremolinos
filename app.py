@@ -3446,27 +3446,52 @@ def payment_matrix_from_query(conn, query):
     return payment_matrix(conn, year, cutoff.isoformat())
 
 
+def matrix_amount(cents) -> str:
+    return f"{cents / 100:,.2f}" if cents else "—"
+
+
 def render_payment_matrix(conn, query, matrix):
     params = urlencode({'year': matrix['year']})
     rows = []
     notes = []
+    status_class = {'paid': 'quota-paid', 'partial': 'quota-pending', 'pending': 'quota-pending',
+                    'future': 'quota-future', 'outside': 'quota-outside', 'none': 'quota-outside'}
     for row in matrix['rows']:
         cells = []
         for cell in row['cells']:
             tooltip = '; '.join(f"{payment['receipt_no'] or 'Movimiento ' + str(payment['id'])}: recibido {format_date(payment['movement_date'])}" for payment in cell['payments'])
-            cells.append(f'<td class="quota-{cell["status"]}" title="{esc(tooltip)}">{STATUS_LABELS[cell["status"]]}</td>')
+            if cell['status'] == 'paid':
+                text = matrix_amount(cell['amount'])
+            elif cell['status'] == 'outside':
+                text = '—'
+            else:
+                text = matrix_amount(cell['expected'])
+                tooltip = f"{STATUS_LABELS[cell['status']]}: cuota esperada {format_money(cell['expected'])}"
+            cells.append(f'<td class="quota-{cell["status"]} quota-amount" title="{esc(tooltip or STATUS_LABELS[cell["status"]])}">{text}</td>')
         pending_text = ', '.join(f"{MONTHS[int(period[5:7])].title()} {period[:4]}" for period in row['pending'])
         contribution_cells = ''.join(
-            f'<td class="quota-amount">{esc(contribution_cell_text(row, key))}</td>'
+            f'<td class="{status_class.get(row["contribution_status"][key], "")} quota-amount">{esc(contribution_cell_text(row, key))}</td>'
             for key, _ in CONTRIBUTIONS
         )
-        rows.append(f'''<tr><th scope="row">Casa {row['house_number']}</th><td>{esc(row['owner_name'])}</td>{''.join(cells)}{contribution_cells}
-          <td>{row['year_pending']}</td><td title="{esc(pending_text)}">{len(row['pending'])}</td></tr>''')
-        if len(row['pending']) > 1:
+        paid_total = row['total_paid'] + sum(row['integrated'].values())
+        if row['kind'] == 'parking':
+            label = f'<th scope="row" class="quota-sub">Parqueo</th><td>Casa {row["house_number"]} - alquiler mensual</td>'
+            counts = '<td>—</td><td>—</td>'
+        else:
+            label = f'<th scope="row">Casa {row["house_number"]}</th><td>{esc(row["owner_name"])}</td>'
+            counts = f'<td>{row["year_pending"]}</td><td title="{esc(pending_text)}">{len(row["pending"])}</td>'
+        rows.append(f'''<tr class="quota-row-{row['kind']}">{label}{''.join(cells)}{contribution_cells}
+          <td class="quota-amount"><strong>{matrix_amount(paid_total)}</strong></td><td class="quota-amount">{matrix_amount(row['total_expected'])}</td>{counts}</tr>''')
+        if row['kind'] == 'house' and len(row['pending']) > 1:
             notes.append(
                 f"<li><strong>Casa {row['house_number']}: {len(row['pending'])} cuotas pendientes.</strong> "
                 f"Meses: {esc(pending_text)}.</li>"
             )
+    totals = matrix['totals']
+    footer = f'''<tfoot>
+      <tr><th scope="row">Total</th><td>Pagado</td>{''.join(f'<td class="quota-amount">{matrix_amount(v)}</td>' for v in totals['months'])}{''.join(f'<td class="quota-amount">{matrix_amount(totals["contributions"][key])}</td>' for key, _ in CONTRIBUTIONS)}<td class="quota-amount"><strong>{matrix_amount(totals['paid'])}</strong></td><td></td><td></td><td></td></tr>
+      <tr><th scope="row">Total</th><td>Esperado</td>{''.join(f'<td class="quota-amount">{matrix_amount(v)}</td>' for v in totals['months_expected'])}{''.join(f'<td class="quota-amount">{matrix_amount(totals["contributions_expected"][key])}</td>' for key, _ in CONTRIBUTIONS)}<td></td><td class="quota-amount"><strong>{matrix_amount(totals['expected'])}</strong></td><td></td><td></td></tr>
+    </tfoot>'''
     balance_rows = ''.join(
         f"<tr><th scope=\"row\">{esc(item['label'])}</th><td class=\"quota-amount\">{format_money(item['income'])}</td>"
         f"<td class=\"quota-amount\">{format_money(item['expense'])}</td>"
@@ -3476,7 +3501,7 @@ def render_payment_matrix(conn, query, matrix):
     contribution_summary = f'''<h3>Aportes de vecinos vs. pagos al personal — {matrix['year']}</h3>
       <p class="muted">Vacaciones, Bono 14 y Aguinaldo pueden <strong>sumar</strong> (ingreso: aporte de los residentes) o <strong>restar</strong> (egreso: pago al empleado). La diferencia indica cuánto sobra (positivo) o falta por reunir (negativo).</p>
       <div class="table-wrap"><table><thead><tr><th>Rubro</th><th>Aportado por vecinos (suma, incluye cuota integrada)</th><th>Pagado al personal (resta)</th><th>Diferencia</th></tr></thead><tbody>{balance_rows}</tbody></table></div>'''
-    paid_houses = sum(not row['pending'] for row in matrix['rows'])
+    paid_houses = sum(not row['pending'] for row in matrix['house_rows'])
     warning = f'<p class="notice">Hay {matrix["unassigned"]} pago(s) de cuota sin mes identificado. No se asignan a un mes automáticamente; revise sus movimientos.</p>' if matrix['unassigned'] else ''
     return page('Matriz de cuotas', f'''
     <section class="panel">
@@ -3489,12 +3514,13 @@ def render_payment_matrix(conn, query, matrix):
         <label>Año <input name="year" type="number" min="2000" max="2100" value="{matrix['year']}" required></label>
         <button class="button primary">Consultar</button>
       </form>
-      <p>Inicio del registro: <strong>{MONTHS[int(matrix["start"][5:7])]} de {matrix["start"][:4]}</strong>. Se considera el <strong>mes cubierto</strong> por la cuota ordinaria, aunque el dinero se reciba después. Parqueos y otros cobros no cuentan como cuota. Las columnas Vacaciones, Bono 14 y Aguinaldo suman lo pagado por cada casa en el año por esos aportes. Las casas con <strong>cuota integrada</strong> (Q 711.67) los cubren dentro de la cuota: se muestran como «(en cuota)» al llegar el mes de pago al personal — Vacaciones en marzo (Q 244.00), Bono 14 en junio (Q 488.00) y Aguinaldo en diciembre (Q 488.00).</p>
-      <p><strong>{paid_houses} de {len(matrix['rows'])} casas sin meses pendientes</strong> al corte {format_date(matrix['cutoff'])}. Los pendientes incluyen el mes del corte; no se calcula recargo ni vencimiento por día.</p>
+      <p>Inicio del registro: <strong>{MONTHS[int(matrix["start"][5:7])]} de {matrix["start"][:4]}</strong>. Cada mes muestra el <strong>monto pagado</strong> por el mes cubierto (en quetzales), aunque el dinero se reciba después; un pago de varios meses se reparte en partes iguales. Si el mes no está pagado se muestra la <strong>cuota esperada</strong> de la casa (en rojo si está pendiente, en gris si está por vencer). El parqueo se muestra en su propia fila y no cuenta como cuota.</p>
+      <p>Vacaciones, Bono 14 y Aguinaldo muestran lo aportado por cada casa en el año. Las casas con <strong>cuota integrada</strong> los cubren dentro de la cuota: se marcan «(en cuota)» cuando la casa tiene pagadas todas sus cuotas del año hasta el mes de pago al personal — Vacaciones en marzo, Bono 14 en junio y Aguinaldo en diciembre.</p>
+      <p><strong>{paid_houses} de {len(matrix['house_rows'])} casas sin meses pendientes</strong> al corte {format_date(matrix['cutoff'])}. Los pendientes incluyen el mes del corte; no se calcula recargo ni vencimiento por día.</p>
       <div class="quota-legend"><span class="quota-paid">Pagado</span><span class="quota-pending">Pendiente</span><span class="quota-future">Por vencer</span><span class="quota-outside">Sin historial</span></div>
-      <p class="muted">Pagado significa que existe una cuota con pago registrado, no una conciliación de importes. Pase el cursor sobre el pago para ver el recibo y la fecha de recepción. Antes del inicio, «Sin historial» no significa deuda ni pago.</p>
+      <p class="muted">Pase el cursor sobre el pago para ver el recibo y la fecha de recepción. Antes del inicio, «Sin historial» no significa deuda ni pago.</p>
       {warning}
-      <div class="table-wrap"><table class="quota-matrix"><thead><tr><th>Casa</th><th>Propietario</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}{''.join(f'<th>{label}</th>' for _, label in CONTRIBUTIONS)}<th>Pendientes del año</th><th>Pendientes acumulados al corte</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+      <div class="table-wrap quota-matrix-wrap"><table class="quota-matrix"><thead><tr><th>Casa</th><th>Propietario</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}{''.join(f'<th>{label}</th>' for _, label in CONTRIBUTIONS)}<th>Total pagado</th><th>Esperado del año</th><th>Pendientes del año</th><th>Pendientes acumulados al corte</th></tr></thead><tbody>{''.join(rows)}</tbody>{footer}</table></div>
       {contribution_summary}
       <aside class="quota-arrears" aria-label="Casas con varias cuotas pendientes">
         <h3>Casas con más de una cuota pendiente al {format_date(matrix['cutoff'])}</h3>

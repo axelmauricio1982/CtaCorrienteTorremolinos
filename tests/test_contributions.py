@@ -103,23 +103,70 @@ class QuincenalFrequencyTests(unittest.TestCase):
 
 
 class IntegratedQuotaTests(unittest.TestCase):
-    def test_integrated_quota_covers_contributions_from_due_month(self):
+    def test_integrated_quota_covered_only_when_quotas_paid_up_to_due_month(self):
         from torremolinos.payment_reports import payment_matrix, contribution_cell_text, matrix_xlsx
         with tempfile.TemporaryDirectory() as folder:
             database = Path(folder) / "integrada.sqlite3"
             init_db(database)
             with connect(database) as conn:
-                conn.execute("UPDATE properties SET integrated_quota = 1 WHERE house_number = 1")
+                conn.execute("UPDATE properties SET integrated_quota = 1, monthly_quota_cents = 71167 WHERE house_number = 1")
+                house = conn.execute("SELECT id FROM properties WHERE house_number = 1").fetchone()["id"]
+                concept = conn.execute("SELECT id FROM concepts WHERE name = 'Cuota ordinaria residencial'").fetchone()["id"]
                 june = payment_matrix(conn, 2026, "2026-06-15")
+                unpaid_december = payment_matrix(conn, 2026, "2026-12-11")
+                for month in (9, 10, 11, 12):
+                    conn.execute(
+                        """INSERT INTO movements (movement_date, direction, concept_id, property_id,
+                               amount_cents, period_month, period_year)
+                           VALUES ('2026-12-10', 'INGRESO', ?, ?, 71167, ?, 2026)""",
+                        (concept, house, month),
+                    )
                 december = payment_matrix(conn, 2026, "2026-12-11")
                 balance = {item["key"]: item for item in contribution_balance(conn, 2026, "2026-12-11")}
         house1 = next(row for row in june["rows"] if row["house_number"] == 1)
-        house2 = next(row for row in december["rows"] if row["house_number"] == 2)
+        # Antes del inicio del registro (septiembre 2026) no hay historial: se considera cubierto.
         self.assertEqual(contribution_cell_text(house1, "vacaciones"), "Q 244.00 (en cuota)")
         self.assertEqual(contribution_cell_text(house1, "bono14"), "Q 488.00 (en cuota)")
-        self.assertEqual(contribution_cell_text(house1, "aguinaldo"), "—")
+        self.assertEqual(contribution_cell_text(house1, "aguinaldo"), "En cuota")
+        unpaid = next(row for row in unpaid_december["rows"] if row["house_number"] == 1)
+        self.assertEqual(contribution_cell_text(unpaid, "aguinaldo"), "Pendiente (en cuota)")
         house1_dec = next(row for row in december["rows"] if row["house_number"] == 1)
         self.assertEqual(contribution_cell_text(house1_dec, "aguinaldo"), "Q 488.00 (en cuota)")
-        self.assertEqual(contribution_cell_text(house2, "aguinaldo"), "—")
+        self.assertEqual(house1_dec["cells"][11]["amount"], 71167)
         self.assertEqual(balance["aguinaldo"]["income"], 48800)
         self.assertTrue(matrix_xlsx(december))
+
+    def test_parking_row_and_totals(self):
+        from torremolinos.payment_reports import payment_matrix
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "parqueo.sqlite3"
+            init_db(database)
+            with connect(database) as conn:
+                house = conn.execute("SELECT id FROM properties WHERE house_number = 10").fetchone()["id"]
+                conn.execute("UPDATE properties SET monthly_quota_cents = 118000 WHERE id = ?", (house,))
+                parking = conn.execute(
+                    "INSERT INTO concepts (name, direction, frequency) VALUES ('Pago parqueo', 'INGRESO', 'MENSUAL')"
+                ).lastrowid
+                quota = conn.execute("SELECT id FROM concepts WHERE name = 'Cuota ordinaria residencial'").fetchone()["id"]
+                movement = conn.execute(
+                    """INSERT INTO movements (movement_date, direction, concept_id, property_id, amount_cents, period_month, period_year)
+                       VALUES ('2026-10-01', 'INGRESO', ?, ?, 236000, 9, 2026)""",
+                    (quota, house),
+                ).lastrowid
+                conn.executemany("INSERT INTO movement_periods (movement_id, year, month) VALUES (?, 2026, ?)", [(movement, 9), (movement, 10)])
+                conn.execute(
+                    """INSERT INTO movements (movement_date, direction, concept_id, property_id, amount_cents, period_month, period_year)
+                       VALUES ('2026-10-01', 'INGRESO', ?, ?, 37500, 10, 2026)""",
+                    (parking, house),
+                )
+                matrix = payment_matrix(conn, 2026, "2026-10-15")
+                page = app.render_payment_matrix(conn, {}, matrix)
+        rows = [row for row in matrix["rows"] if row["house_number"] == 10]
+        self.assertEqual([row["kind"] for row in rows], ["house", "parking"])
+        self.assertEqual([rows[0]["cells"][8]["amount"], rows[0]["cells"][9]["amount"]], [118000, 118000])
+        self.assertEqual(rows[0]["cells"][10]["expected"], 118000)
+        self.assertEqual(rows[1]["cells"][9]["amount"], 37500)
+        self.assertEqual(rows[1]["cells"][8]["status"], "outside")
+        self.assertEqual(matrix["totals"]["months"][9], 118000 + 37500)
+        self.assertIn("Parqueo", page)
+        self.assertIn("Esperado", page)
