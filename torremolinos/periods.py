@@ -49,3 +49,35 @@ def next_periods(conn):
         latest[key] = max(latest.get(key, (0, 0)), (row['year'], row['month']))
     return {key: {'year': year + (month == 12), 'month': month % 12 + 1}
             for key, (year, month) in latest.items()}
+
+
+def paid_periods(conn, exclude_movement_id=None):
+    """Meses ya cobrados por casa y concepto mensual (cuota, parqueo...).
+
+    Sirve para avisar cuando se intenta registrar de nuevo un mes ya pagado.
+    """
+    rows = conn.execute('''
+        SELECT m.id AS movement_id, m.property_id, m.concept_id, m.movement_date,
+               r.receipt_no,
+               COALESCE(mp.year, m.period_year, CAST(substr(m.movement_date,1,4) AS INTEGER)) AS year,
+               COALESCE(mp.month, r.receipt_month, m.period_month) AS month
+        FROM movements m JOIN concepts c ON c.id=m.concept_id
+        LEFT JOIN movement_periods mp ON mp.movement_id=m.id
+        LEFT JOIN receipts r ON r.movement_id=m.id AND r.is_deleted=0 AND r.active=1
+        WHERE m.active=1 AND m.is_deleted=0 AND m.direction='INGRESO'
+          AND m.property_id IS NOT NULL AND c.frequency='MENSUAL'
+          AND m.id != ?
+    ''', (exclude_movement_id or 0,)).fetchall()
+    return [row for row in rows if row['month']]
+
+
+def duplicate_periods(conn, concept, property_id, months, year, exclude_movement_id=None):
+    """Pagos existentes del mismo concepto mensual, casa y mes que se van a registrar."""
+    if not property_id or not months or concept['direction'] != 'INGRESO' or concept['frequency'] != 'MENSUAL':
+        return []
+    wanted = {(year, month) for month in months}
+    return [
+        row for row in paid_periods(conn, exclude_movement_id)
+        if row['property_id'] == property_id and row['concept_id'] == concept['id']
+        and (row['year'], row['month']) in wanted
+    ]

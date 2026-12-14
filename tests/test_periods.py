@@ -27,6 +27,15 @@ class PeriodTests(unittest.TestCase):
         movement = self.conn.execute('SELECT m.* FROM movements m JOIN receipts r ON r.movement_id=m.id WHERE r.id=?', (receipt_id,)).fetchone()
         return receipt_id, movement
 
+    def test_duplicate_month_requires_confirmation(self):
+        self.add(['9', '10'])
+        with self.assertRaisesRegex(ValueError, 'Cuota duplicada'):
+            self.add(['10', '11'])
+        _, movement = self.add(['10'], confirm_duplicate='1')
+        self.assertEqual(movement_months(self.conn, movement), [10])
+        _, other_year = self.add(['10'], period_year='2027')
+        self.assertEqual(other_year['period_year'], 2027)
+
     def test_multiple_months_single_total_and_receipt_in_html_pdf(self):
         rid, movement = self.add(['9', '10', '9'])
         self.assertEqual(movement['amount_cents'], 142334)

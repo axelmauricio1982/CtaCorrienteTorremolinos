@@ -198,6 +198,7 @@ CREATE TABLE IF NOT EXISTS payroll_settings (
     contributing_houses INTEGER NOT NULL DEFAULT 15 CHECK (contributing_houses >= 1),
     valid_from TEXT NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
+    receipt_legend TEXT NOT NULL DEFAULT 'Aporte vecinos Torremolinos - vigilancia y guardianía {mes} {anio}',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_by TEXT NOT NULL DEFAULT 'ADM' CHECK (length(created_by) <= 5),
@@ -514,6 +515,14 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
             for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
         }:
             add_column_if_missing(conn, table, "created_by", "TEXT NOT NULL DEFAULT 'ADM'")
+
+    if "payroll_settings" in existing_tables:
+        add_column_if_missing(
+            conn,
+            "payroll_settings",
+            "receipt_legend",
+            "TEXT NOT NULL DEFAULT 'Aporte vecinos Torremolinos - vigilancia y guardianía {mes} {anio}'",
+        )
 
     if "movement_attachments" in existing_tables:
         add_column_if_missing(

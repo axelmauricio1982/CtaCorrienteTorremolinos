@@ -29,7 +29,7 @@ from torremolinos.db import connect, init_db
 from torremolinos.payment_reports import payment_matrix, matrix_pdf, matrix_xlsx, STATUS_LABELS, CONTRIBUTIONS, contribution_key, contribution_balance, contribution_cell_text
 from torremolinos.expense_reports import expense_matrix, expense_pdf, expense_xlsx
 from torremolinos.payroll import get_payroll_settings, payroll_breakdown, salary_split, sync_payroll_rates
-from torremolinos.periods import parse_periods, movement_months, save_periods, next_periods
+from torremolinos.periods import parse_periods, movement_months, save_periods, next_periods, paid_periods, duplicate_periods
 from torremolinos.onedrive import (
     CLIENT_ID as ONEDRIVE_CLIENT_ID,
     OneDriveError,
@@ -429,7 +429,28 @@ def receipt_period_months(receipt):
     return [receipt["receipt_month"] or receipt["period_month"] or int(receipt["issued_date"][5:7])]
 
 
+def annual_benefit_key(receipt) -> str | None:
+    """'vacaciones', 'bono14' o 'aguinaldo' cuando el recibo es ese pago a un empleado."""
+    keys = receipt.keys()
+    if "direction" not in keys or receipt["direction"] != "EGRESO" or "concept_name" not in keys:
+        return None
+    return contribution_key(receipt["concept_name"])
+
+
+def annual_benefit_period(key: str, year: int) -> str:
+    """Periodo que cubre cada prestacion anual, segun la ley laboral de Guatemala."""
+    if key == "vacaciones":
+        return f"Vacaciones correspondientes al año en curso: enero a diciembre {year}"
+    if key == "bono14":
+        return f"Bono 14: de julio {year - 1} a junio {year}"
+    return f"Aguinaldo: de diciembre {year - 1} a noviembre {year}"
+
+
 def receipt_period_text(receipt):
+    year = receipt["period_year"] or int(receipt["issued_date"][:4])
+    benefit = annual_benefit_key(receipt)
+    if benefit:
+        return annual_benefit_period(benefit, int(year))
     months = receipt_period_months(receipt)
     year = receipt["period_year"] or int(receipt["issued_date"][:4])
     names = ", ".join(MONTHS[month].title() for month in months)
@@ -439,6 +460,13 @@ def receipt_period_text(receipt):
 def receipt_period_short(receipt) -> str:
     months = receipt_period_months(receipt)
     year = receipt["period_year"] or int(receipt["issued_date"][:4])
+    benefit = annual_benefit_key(receipt)
+    if benefit == "vacaciones":
+        return f"Año {year}"
+    if benefit == "bono14":
+        return f"Jul {int(year) - 1} - Jun {year}"
+    if benefit == "aguinaldo":
+        return f"Dic {int(year) - 1} - Nov {year}"
     return f"{', '.join(MONTHS[month].title() for month in months)} {year}"
 
 
@@ -587,6 +615,11 @@ def receipt_pdf_filename(receipt) -> str:
         fortnight = salary_fortnight_prefix(receipt)
         employee = compact_person_name(receipt["receiver_name"])
         return f"{fortnight}{month.title()}{year}_{employee}.pdf"
+    elif annual_benefit_key(receipt):
+        # Vacaciones, Bono 14 y Aguinaldo: mes y año en que se realiza el pago.
+        paid_month = MONTHS[int(receipt["issued_date"][5:7])]
+        employee = compact_person_name(receipt["receiver_name"])
+        return f"pagado_{paid_month}{receipt['issued_date'][:4]}_{employee}.pdf"
     else:
         concept = unicodedata.normalize("NFKD", receipt["concept_name"] or "")
         concept = "".join(char for char in concept if not unicodedata.combining(char))
@@ -839,13 +872,6 @@ def receipt_concept_text(movement) -> str:
     return description or concept_name
 
 
-def is_salary_movement(movement) -> bool:
-    return (
-        movement["direction"] == "EGRESO"
-        and "salario" in str(movement["concept_name"] or "").casefold()
-    )
-
-
 def salary_period_label(movement) -> str:
     movement_day = date.fromisoformat(str(movement["movement_date"])[:10])
     month = movement["period_month"] or movement_day.month
@@ -865,18 +891,70 @@ def salary_breakdown_text(settings, amount_cents: int) -> str:
     )
 
 
-def movement_receipt_text(conn, movement) -> str:
-    """Texto del recibo; en salarios agrega el detalle sueldo base + bonificacion."""
-    text = receipt_concept_text(movement)
-    if not is_salary_movement(movement):
-      return text
-    custom = str(row_value(movement, "receipt_text", "") or "").strip()
-    if not custom:
-      text = f"Pago de salario por trabajos de porteria - {salary_period_label(movement)}."
-    if "bonificacion" in strip_accents(text).casefold():
-      return text
+def internal_movement_description(conn, concept, data, movement_date, period_month, period_year, amount_cents) -> str:
+    """Descripcion interna. En salarios sin descripcion propia guarda el desglose
+    (quincena, sueldo base y bonificacion), que ya no se imprime en el recibo."""
+    description = str(data.get("description", "") or "").strip()
+    if description and description != concept["name"]:
+      return description
+    if concept["direction"] != "EGRESO" or "salario" not in str(concept["name"]).casefold():
+      return description or concept["name"]
+    label = salary_period_label({
+      "movement_date": movement_date, "period_month": period_month, "period_year": period_year,
+    })
+    breakdown = salary_breakdown_text(get_payroll_settings(conn), int(amount_cents))
+    return f"{concept['name']} - {label}. {breakdown}"
+
+
+DEFAULT_EMPLOYEE_RECEIPT_LEGEND = "Aporte vecinos Torremolinos - vigilancia y guardianía {mes} {anio}"
+
+
+def is_employee_payment(movement) -> bool:
+    """Pagos al personal: salarios, Aguinaldo, Bono 14 y Vacaciones (egresos).
+
+    Otros pagos a un empleado (p. ej. corte de grama) conservan su texto propio."""
+    if movement["direction"] != "EGRESO":
+      return False
+    concept_name = str(row_value(movement, "concept_name", "") or "")
+    return "salario" in concept_name.casefold() or bool(contribution_key(concept_name))
+
+
+def employee_receipt_legend(conn, movement) -> str:
+    """Leyenda unica de los recibos de pago a empleados (se edita en la pantalla Salario).
+
+    Admite {mes} y {anio}: el mes y año del periodo pagado (o de la fecha del pago).
+    """
     settings = get_payroll_settings(conn)
-    return f"{text}\n{salary_breakdown_text(settings, int(movement['amount_cents']))}"
+    template = str(row_value(settings, "receipt_legend", "") or "").strip()
+    template = template or DEFAULT_EMPLOYEE_RECEIPT_LEGEND
+    month = row_value(movement, "period_month", None) or int(str(movement["movement_date"])[5:7])
+    year = movement_year(movement)
+    return (
+        template.replace("{mes}", MONTHS[int(month)])
+        .replace("{anio}", str(year))
+        .replace("{año}", str(year))
+    )
+
+
+# Desde esta fecha los pagos al personal usan la leyenda unica; los recibos
+# emitidos antes conservan su texto original aunque se edite el movimiento.
+EMPLOYEE_RECEIPT_LEGEND_START = "2026-12-14"
+
+
+def keeps_issued_receipt_text(movement, receipt) -> str:
+    """Texto ya emitido que se conserva (pagos al personal anteriores a la leyenda)."""
+    stored = str(row_value(receipt, "concept_text", "") or "").strip()
+    if stored and is_employee_payment(movement) and str(movement["movement_date"]) < EMPLOYEE_RECEIPT_LEGEND_START:
+      return stored
+    return ""
+
+
+def movement_receipt_text(conn, movement) -> str:
+    """Texto del recibo. Los pagos a empleados usan la leyenda unica configurada;
+    el desglose (sueldo base + bonificacion) queda solo en la descripcion interna."""
+    if is_employee_payment(movement):
+      return employee_receipt_legend(conn, movement)
+    return receipt_concept_text(movement)
 
 
 def strip_accents(value: str) -> str:
@@ -2637,6 +2715,66 @@ def period_selector(selected):
     return f"""<select name="period_month">{month_options('Sin periodo', month)}</select>"""
 
 
+def check_duplicate_periods(conn, concept, property_id, months, year, data, exclude_movement_id=None) -> None:
+    """Evita registrar dos veces el mismo mes de una cuota mensual, salvo confirmacion."""
+    if str(data.get("confirm_duplicate", "")) == "1":
+      return
+    duplicates = duplicate_periods(conn, concept, property_id, months, year, exclude_movement_id)
+    if not duplicates:
+      return
+    house = conn.execute("SELECT house_number FROM properties WHERE id = ?", (property_id,)).fetchone()
+    detail = "; ".join(
+      f"{MONTHS[int(row['month'])]} {row['year']} (recibo {row['receipt_no'] or 'sin recibo'}, "
+      f"pagado el {format_date(row['movement_date'])})"
+      for row in duplicates
+    )
+    raise ValueError(
+      f"Cuota duplicada: la Casa {house['house_number'] if house else ''} ya tiene registrado "
+      f"{concept['name']} de {detail}. No se guardo el movimiento. Si el pago es correcto, "
+      "vuelva al formulario y confirme el aviso de duplicado al guardar."
+    )
+
+
+def duplicate_warning_script(conn, form_action: str, exclude_movement_id=None) -> str:
+    """Aviso en el navegador antes de guardar un mes ya pagado por la casa."""
+    paid = {}
+    for row in paid_periods(conn, exclude_movement_id):
+      key = f"{row['property_id']}:{row['concept_id']}:{row['year']}:{row['month']}"
+      paid[key] = f"{row['receipt_no'] or 'sin recibo'} del {format_date(row['movement_date'])}"
+    payload = json.dumps(paid).replace("</", "<\\/")
+    return '''<script>
+    document.addEventListener('DOMContentLoaded', function () {
+      const form = document.querySelector('form[action="FORM_ACTION"]');
+      if (!form) return;
+      const paid = PAID;
+      form.addEventListener('submit', function (event) {
+        const house = form.elements.property_id.value;
+        const concept = form.elements.concept_id.value;
+        const year = form.elements.period_year.value;
+        const select = form.elements.period_month;
+        if (!house || !select) return;
+        const found = Array.from(select.selectedOptions || []).filter(function (option) {
+          return option.value && paid[house + ':' + concept + ':' + year + ':' + option.value];
+        }).map(function (option) {
+          return option.text + ' ' + year + ' (recibo ' + paid[house + ':' + concept + ':' + year + ':' + option.value] + ')';
+        });
+        let flag = form.elements.confirm_duplicate;
+        if (!flag) {
+          flag = document.createElement('input');
+          flag.type = 'hidden';
+          flag.name = 'confirm_duplicate';
+          form.appendChild(flag);
+        }
+        flag.value = '';
+        if (!found.length) return;
+        const houseLabel = form.elements.property_id.selectedOptions[0].text;
+        const ok = window.confirm('Aviso de cuota duplicada\\n\\n' + houseLabel + ' ya tiene registrado este concepto para: ' + found.join(', ') + '.\\n\\n¿Desea registrarlo de todas formas?');
+        if (ok) { flag.value = '1'; } else { event.preventDefault(); }
+      });
+    });
+    </script>'''.replace('FORM_ACTION', form_action).replace('PAID', payload)
+
+
 def period_suggestion_script(conn):
     payload = json.dumps(next_periods(conn))
     monthly = json.dumps([str(row['id']) for row in conn.execute("SELECT id FROM concepts WHERE direction='INGRESO' AND frequency='MENSUAL'")])
@@ -2744,6 +2882,7 @@ def render_movements(conn, query) -> str:
         f"""
         {notice(query)}
         {period_suggestion_script(conn)}
+        {duplicate_warning_script(conn, "/movements")}
         <section class="split">
           <form class="panel form-panel" method="post" action="/movements" enctype="multipart/form-data">
             <h2>Registrar movimiento</h2>
@@ -2779,7 +2918,7 @@ def render_movements(conn, query) -> str:
               <label>Referencia <input name="reference" placeholder="Factura, boleta, cheque"></label>
             </div>
             <label>Descripcion <textarea name="description" rows="3" placeholder="Detalle interno para el flujo de caja y la bitacora"></textarea></label>
-            <label>Texto para el recibo (opcional) <textarea name="receipt_text" rows="2" placeholder="Por concepto de... En blanco usa el texto automatico"></textarea></label>
+            <label>Texto para el recibo (opcional; no aplica a pagos a empleados) <textarea name="receipt_text" rows="2" placeholder="Por concepto de... En blanco usa el texto automatico" title="En pagos a empleados se usa la leyenda configurada en Salario"></textarea></label>
             <label>Comprobante / evidencia (opcional)
               <input type="file" name="attachment" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf">
             </label>
@@ -2867,6 +3006,7 @@ def render_movement_form(conn, movement_id: int) -> str:
     return page(
         "Editar movimiento",
         f"""
+        {duplicate_warning_script(conn, "/movements/update", movement['id'])}
         <section class="panel narrow">
           <form class="form-panel" method="post" action="/movements/update" enctype="multipart/form-data">
             <input type="hidden" name="id" value="{movement['id']}">
@@ -2903,7 +3043,7 @@ def render_movement_form(conn, movement_id: int) -> str:
               <label>Referencia <input name="reference" value="{esc(movement['reference'])}"></label>
             </div>
             <label>Descripcion <textarea name="description" rows="3">{esc(movement['description'])}</textarea></label>
-            <label>Texto para el recibo (opcional) <textarea name="receipt_text" rows="2" placeholder="Por concepto de... En blanco usa el texto automatico">{esc(movement['receipt_text'])}</textarea></label>
+            <label>Texto para el recibo (opcional; no aplica a pagos a empleados) <textarea name="receipt_text" rows="2" placeholder="Por concepto de... En blanco usa el texto automatico" title="En pagos a empleados se usa la leyenda configurada en Salario">{esc(movement['receipt_text'])}</textarea></label>
             {attachments_note}
             <label>Agregar comprobante / evidencia
               <input type="file" name="attachment" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf">
@@ -4030,6 +4170,11 @@ def render_payroll_settings(conn, query) -> str:
               <input name="valid_from" type="date" value="{esc(settings['valid_from'])}" required>
             </label>
             <label>Notas <textarea name="notes" rows="3">{esc(settings['notes'])}</textarea></label>
+            <label>Leyenda de los recibos de pago a empleados
+              <textarea name="receipt_legend" rows="2" required>{esc(row_value(settings, 'receipt_legend', '') or DEFAULT_EMPLOYEE_RECEIPT_LEGEND)}</textarea>
+              <small class="muted">Se imprime en "Por concepto de" de quincenas, Aguinaldo, Bono 14 y Vacaciones.
+                Use {{mes}} y {{anio}} para el mes y año del periodo pagado.</small>
+            </label>
             <button class="button primary" type="submit">Guardar y aplicar</button>
           </form>
 
@@ -4040,7 +4185,9 @@ def render_payroll_settings(conn, query) -> str:
               sugieren automaticamente cuando el monto se deja en blanco.</p>
             <p>La bonificacion incentivo (Decreto 37-2001) se paga con el salario, pero no se incluye en Aguinaldo,
               Bono 14 ni Vacaciones.</p>
-            <p>El recibo de cada pago de salario detalla el sueldo base y la bonificacion.</p>
+            <p>Los recibos de pago a empleados muestran solo la leyenda configurada. El desglose de sueldo base y
+              bonificacion queda en la descripcion interna del movimiento. Cambiar la leyenda aplica a los recibos
+              que se generen o editen desde ese momento; los ya emitidos conservan su texto.</p>
           </aside>
         </section>
 
@@ -4915,7 +5062,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
             """
             UPDATE payroll_settings
             SET base_salary_cents = ?, legal_bonus_cents = ?, employee_count = ?,
-                contributing_houses = ?, valid_from = ?, notes = ?,
+                contributing_houses = ?, valid_from = ?, notes = ?, receipt_legend = ?,
                 updated_at = CURRENT_TIMESTAMP, updated_by = ?
             WHERE id = 1
             """,
@@ -4926,6 +5073,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                 houses,
                 valid_from,
                 data.get("notes", ""),
+                str(data.get("receipt_legend", "") or "").strip() or DEFAULT_EMPLOYEE_RECEIPT_LEGEND,
                 CURRENT_USER,
             ),
         )
@@ -4965,7 +5113,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
             (movement_id,),
           ).fetchone()
           receipt = conn.execute(
-            "SELECT id FROM receipts WHERE movement_id = ? AND is_deleted = 0",
+            "SELECT id, concept_text FROM receipts WHERE movement_id = ? AND is_deleted = 0",
             (movement_id,),
           ).fetchone()
           if not concept["requires_receipt"]:
@@ -5008,7 +5156,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
               payer_name,
               receiver_name,
               amount_to_words(movement["amount_cents"]),
-              movement_receipt_text(conn, movement),
+              keeps_issued_receipt_text(movement, receipt) or movement_receipt_text(conn, movement),
               CURRENT_USER,
               receipt["id"],
             ),
@@ -5035,6 +5183,9 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
           movement_date = data.get("movement_date") or date.today().isoformat()
           employee_id = parse_int(data.get("employee_id"))
           months, period_year = parse_periods(data)
+          check_duplicate_periods(
+            conn, concept, parse_int(data.get("property_id")), months, period_year, data, movement_id,
+          )
           amount_raw = data.get("amount")
           if amount_raw:
             amount_cents = parse_money(amount_raw)
@@ -5065,7 +5216,10 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
               period_year,
               data.get("payment_method", ""),
               data.get("reference", ""),
-              data.get("description", "") or concept["name"],
+              internal_movement_description(
+                conn, concept, data, movement_date,
+                months[0] if months else None, period_year, amount_cents,
+              ),
               data.get("receipt_text", ""),
               CURRENT_USER,
               movement_id,
@@ -5144,6 +5298,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
         property_id = parse_int(data.get("property_id"))
         employee_id = parse_int(data.get("employee_id"))
         months, period_year = parse_periods(data)
+        check_duplicate_periods(conn, concept, property_id, months, period_year, data)
         amount_raw = data.get("amount")
         if amount_raw:
             amount_cents = parse_money(amount_raw)
@@ -5191,7 +5346,10 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                 period_year,
                 data.get("payment_method", ""),
                 data.get("reference", ""),
-                data.get("description", "") or concept["name"],
+                internal_movement_description(
+                    conn, concept, data, movement_date,
+                    months[0] if months else None, period_year, amount_cents,
+                ),
                 data.get("receipt_text", ""),
                 CURRENT_USER,
                 CURRENT_USER,
