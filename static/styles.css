@@ -88,7 +88,7 @@ nav a:hover {
 }
 
 .shell {
-  width: min(1240px, calc(100vw - 32px));
+  width: min(1364px, calc(100vw - 32px));
   margin: 24px auto 56px;
 }
 
@@ -637,72 +637,48 @@ nav a:hover {
   border-collapse: collapse;
 }
 
-.movements-table {
-  min-width: 980px;
+/* Movimientos: anchos fijos por columna para que el contenido no se comprima.
+   Columnas: 1 Fecha, 2 Periodo, 3 Tipo, 4 Concepto, 5 Contraparte, 6 Ingreso,
+   7 Egreso, 8 Referencia, 9 Recibo, 10 Acciones */
+.table-wrap table.movements-table {
+  table-layout: fixed;
+  min-width: 1295px;
 }
 
-.movements-table th:nth-child(1),
+.movements-table th:nth-child(1) { width: 95px; }
+.movements-table th:nth-child(2) { width: 160px; }
+.movements-table th:nth-child(3) { width: 85px; }
+.movements-table th:nth-child(4) { width: 160px; }
+.movements-table th:nth-child(5) { width: 175px; }
+.movements-table th:nth-child(6) { width: 100px; }
+.movements-table th:nth-child(7) { width: 100px; }
+.movements-table th:nth-child(8) { width: 115px; }
+.movements-table th:nth-child(9) { width: 140px; }
+.movements-table th:nth-child(10) { width: 165px; }
+
+.movements-table th,
+.movements-table td {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
 .movements-table td:nth-child(1),
-.movements-table th:nth-child(2),
 .movements-table td:nth-child(2),
-.movements-table th:nth-child(5),
-.movements-table td:nth-child(5),
-.movements-table th:nth-child(6),
+.movements-table td:nth-child(3),
 .movements-table td:nth-child(6),
-.movements-table th:nth-child(8),
-.movements-table td:nth-child(8) {
-  white-space: nowrap;
-  overflow-wrap: normal;
-}
-
-.movements-table th:nth-child(1),
-.movements-table td:nth-child(1) {
-  width: 110px;
-}
-
-.movements-table th:nth-child(2),
-.movements-table td:nth-child(2) {
-  width: 88px;
-}
-
-.movements-table th:nth-child(3),
-.movements-table td:nth-child(3) {
-  min-width: 170px;
-}
-
-.movements-table th:nth-child(4),
-.movements-table td:nth-child(4) {
-  min-width: 220px;
-}
-
-.movements-table th:nth-child(5),
-.movements-table td:nth-child(5),
-.movements-table th:nth-child(6),
-.movements-table td:nth-child(6) {
-  width: 110px;
-}
-
-.movements-table th:nth-child(8),
-.movements-table td:nth-child(8) {
-  width: 125px;
-}
-
-.movements-table th:nth-child(9),
+.movements-table td:nth-child(7),
 .movements-table td:nth-child(9) {
-  width: 155px;
-  min-width: 155px;
-}
-
-.movements-table td.actions {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: nowrap;
   white-space: nowrap;
 }
 
-.movements-table td.actions form {
-  margin: 0;
+.movements-table .col-reference {
+  width: auto;
+  max-width: none;
+}
+
+.movements-table td.actions-cell .actions {
+  flex-wrap: nowrap;
+  gap: 5px;
 }
 
 .cashflow-table {

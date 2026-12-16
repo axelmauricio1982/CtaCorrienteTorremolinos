@@ -314,6 +314,15 @@ def normalize_phone_number(value: object) -> str:
     return f"{digits[:4]}-{digits[4:]}"
 
 
+def employee_contact(data) -> tuple[str, int]:
+    """Telefono normalizado y estado de WhatsApp del formulario de empleado."""
+    phone_number = normalize_phone_number(data.get("phone_number", ""))
+    whatsapp_enabled = 1 if parse_int(data.get("whatsapp_enabled")) else 0
+    if whatsapp_enabled and not phone_number:
+        raise ValueError("Debe registrar un numero de telefono para activar WhatsApp.")
+    return phone_number, whatsapp_enabled
+
+
 def whatsapp_url(phone_number: object, message: str) -> str:
     phone = normalize_phone_number(phone_number).replace("-", "")
     if not phone:
@@ -470,18 +479,26 @@ def receipt_period_short(receipt) -> str:
     return f"{', '.join(MONTHS[month].title() for month in months)} {year}"
 
 
-def receipt_whatsapp_message(receipt) -> str:
-    receipt_month = (
-        receipt["receipt_month"]
-        or receipt["period_month"]
-        or int(receipt["issued_date"][5:7])
-    )
-    receipt_year = receipt["period_year"] or int(receipt["issued_date"][:4])
-    period = receipt_period_text(receipt)
+def receipt_whatsapp_contact(receipt) -> tuple[str, bool]:
+    """Telefono y estado de WhatsApp: de la casa en ingresos, del empleado en egresos."""
+    if receipt["direction"] == "INGRESO":
+        return row_value(receipt, "phone_number", "") or "", bool(row_value(receipt, "whatsapp_enabled", 0))
     return (
-        f"Hola, {receipt['payer_name']}. Le comparto el recibo {receipt['receipt_no']} "
-        f"de Residencial Torremolinos, correspondiente a {period}, por "
-        f"{format_money(receipt['amount_cents'])}. Adjunto el comprobante en PDF."
+        row_value(receipt, "employee_phone", "") or "",
+        bool(row_value(receipt, "employee_whatsapp", 0)),
+    )
+
+
+def receipt_whatsapp_message(receipt) -> str:
+    """Mensaje de WhatsApp para residentes (ingresos) y empleados (pagos al personal)."""
+    recipient = receipt["payer_name"] if receipt["direction"] == "INGRESO" else receipt["receiver_name"]
+    year = receipt["period_year"] or int(receipt["issued_date"][:4])
+    concept = row_value(receipt, "concept_name", "") or "su pago"
+    return (
+        f"Hola, {recipient}. Le comparto el recibo {receipt['receipt_no']} "
+        f"de Residencial Torremolinos, correspondiente al pago de {concept} Año {year}, "
+        f"por {format_money(receipt['amount_cents'])}. Adjunto el comprobante en PDF. "
+        "Favor de confirmar de recibo y que está conforme."
     )
 
 
@@ -2304,6 +2321,8 @@ def render_employees(conn, query) -> str:
           <td>{esc(row['name'])}</td>
           <td>{esc(row['role'])}</td>
           <td>{format_date(row['start_date'])}</td>
+          <td class="nowrap">{esc(row['phone_number']) or '<span class="muted">Pendiente</span>'}
+            <span class="sub">WhatsApp: {'activo' if row['whatsapp_enabled'] else 'inactivo'}</span></td>
           <td>{status_badge(row['active'], row['is_deleted'])}</td>
           <td>{esc_text(row['notes'])}</td>
           <td>{format_date(row['updated_at'][:10]) if row['updated_at'] else ''}</td>
@@ -2321,7 +2340,7 @@ def render_employees(conn, query) -> str:
         for row in employees
     )
     if not rows:
-        rows = '<tr><td colspan="7" class="muted">No hay empleados registrados.</td></tr>'
+        rows = '<tr><td colspan="8" class="muted">No hay empleados registrados.</td></tr>'
     return page(
         "Empleados",
         f"""
@@ -2333,7 +2352,7 @@ def render_employees(conn, query) -> str:
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Nombre</th><th>Funcion</th><th>Fecha inicio</th><th>Estado</th><th>Notas</th><th>Actualizado</th><th>Acciones</th></tr></thead>
+              <thead><tr><th>Nombre</th><th>Funcion</th><th>Fecha inicio</th><th>Telefono</th><th>Estado</th><th>Notas</th><th>Actualizado</th><th>Acciones</th></tr></thead>
               <tbody>{rows}</tbody>
             </table>
           </div>
@@ -2379,6 +2398,13 @@ def render_employee_form(conn, employee_id: int | None = None) -> str:
             <label>Nombre <input name="name" value="{esc(row['name'] if row else '')}" required></label>
             <label>Funcion <input name="role" value="{esc(row['role'] if row else '')}"></label>
             <label>Fecha de inicio <input name="start_date" type="date" value="{esc(row['start_date'] if row else '')}"></label>
+            <label>No. telefono
+              <input name="phone_number" type="tel" inputmode="tel" placeholder="5555-5555" value="{esc(row_value(row, 'phone_number', '') if row else '')}">
+            </label>
+            <label>Envio por WhatsApp
+              <select name="whatsapp_enabled">{active_options(row_value(row, 'whatsapp_enabled', 0) if row else 0)}</select>
+            </label>
+            <p class="muted">Al activarlo, los recibos de pago a este empleado (salario, Aguinaldo, Bono 14, Vacaciones) mostraran el boton para preparar el mensaje en WhatsApp. El envio siempre requiere confirmacion manual.</p>
             {active_field}
             <label>Notas <textarea name="notes" rows="4">{esc(row['notes'] if row else '')}</textarea></label>
             <div class="actions">
@@ -2856,13 +2882,15 @@ def render_movements(conn, query) -> str:
             c.name AS concept_name,
             r.id AS receipt_id,
             r.receipt_no,
+            r.receipt_month,
+            (SELECT group_concat(mp.month) FROM movement_periods mp WHERE mp.movement_id = m.id) AS covered_months,
             p.house_number,
             p.owner_name,
             e.name AS employee_name,
             (SELECT COUNT(*) FROM movement_attachments a WHERE a.movement_id = m.id) AS attachment_count
         FROM movements m
         JOIN concepts c ON c.id = m.concept_id
-        LEFT JOIN receipts r ON r.movement_id = m.id
+        LEFT JOIN receipts r ON r.movement_id = m.id AND r.is_deleted = 0
         LEFT JOIN properties p ON p.id = m.property_id
         LEFT JOIN employees e ON e.id = m.employee_id
         WHERE m.is_deleted = 0
@@ -2872,9 +2900,9 @@ def render_movements(conn, query) -> str:
         """,
         movement_params,
     ).fetchall()
-    rows = "".join(movement_row(row, include_balance=False, detail=True) for row in movements)
+    rows = "".join(movement_row(row, include_balance=False, detail=True, show_period=True, period_label=receipt_period_label) for row in movements)
     if not rows:
-      rows = '<tr><td colspan="9" class="muted">Aun no hay movimientos registrados.</td></tr>'
+      rows = '<tr><td colspan="10" class="muted">Aun no hay movimientos registrados.</td></tr>'
     year = date.today().year
 
     return page(
@@ -2950,7 +2978,7 @@ def render_movements(conn, query) -> str:
             <table class="movements-table">
               <thead>
                 <tr>
-                  <th>Fecha</th><th>Tipo</th><th>Concepto</th><th>Contraparte</th><th>Ingreso</th><th>Egreso</th><th class="col-reference">Referencia</th><th>Recibo</th><th>Acciones</th>
+                  <th>Fecha</th><th>Período</th><th>Tipo</th><th>Concepto</th><th>Contraparte</th><th>Ingreso</th><th>Egreso</th><th class="col-reference">Referencia</th><th>Recibo</th><th>Acciones</th>
                 </tr>
               </thead>
               <tbody>{rows}</tbody>
@@ -3127,7 +3155,21 @@ def movement_period_label(row):
     return ", ".join(MONTHS[month].title() for month in selected) + f" {year}"
 
 
-def movement_row(row, include_balance: bool, running_balance: int | None = None, detail: bool = False, show_period: bool = False) -> str:
+def receipt_period_label(row):
+    """Periodo al que corresponde el recibo: meses pagados o periodo legal de prestaciones."""
+    benefit = annual_benefit_key(row)
+    if benefit:
+        receipt = {
+            "direction": row["direction"], "concept_name": row["concept_name"],
+            "period_year": row_value(row, "period_year", None),
+            "issued_date": row["movement_date"], "covered_months": None,
+            "receipt_month": None, "period_month": None,
+        }
+        return receipt_period_short(receipt)
+    return movement_period_label(row)
+
+
+def movement_row(row, include_balance: bool, running_balance: int | None = None, detail: bool = False, show_period: bool = False, period_label=None) -> str:
     income = format_money(row["amount_cents"]) if row["direction"] == "INGRESO" else "-"
     expense = format_money(row["amount_cents"]) if row["direction"] == "EGRESO" else "-"
     attachment_badge = attachment_badge_html(int(row_value(row, "attachment_count", 0) or 0))
@@ -3144,7 +3186,7 @@ def movement_row(row, include_balance: bool, running_balance: int | None = None,
         return f"""
         <tr>
           <td>{format_date(row['movement_date'])}</td>
-          {f'<td>{esc(paid_period_label(row))}</td>' if show_period else ''}
+          {f'<td>{esc((period_label or paid_period_label)(row))}</td>' if show_period else ''}
           <td>{direction}</td>
           <td>{esc(row['concept_name'])}</td>
           <td>{esc(counterparty)}</td>
@@ -3152,12 +3194,14 @@ def movement_row(row, include_balance: bool, running_balance: int | None = None,
           <td>{expense}</td>
           <td class="col-reference">{esc(row['reference'])}</td>
           <td>{receipt}</td>
-          <td class="actions">
-            <a class="button small" href="/movements/edit?id={row['id']}">Editar</a>
-            <form method="post" action="/movements/delete" onsubmit="return confirm('¿Eliminar este movimiento? El registro quedara en el historial y dejara de afectar los saldos.');">
-              <input type="hidden" name="id" value="{row['id']}">
-              <button class="button small danger" type="submit">Eliminar</button>
-            </form>
+          <td class="actions-cell">
+            <div class="actions">
+              <a class="button small" href="/movements/edit?id={row['id']}">Editar</a>
+              <form method="post" action="/movements/delete" onsubmit="return confirm('¿Eliminar este movimiento? El registro quedara en el historial y dejara de afectar los saldos.');">
+                <input type="hidden" name="id" value="{row['id']}">
+                <button class="button small danger" type="submit">Eliminar</button>
+              </form>
+            </div>
           </td>
         </tr>
         """
@@ -4290,12 +4334,15 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
             p.phone_number,
             p.whatsapp_enabled,
             p.notes AS property_notes,
+            e.phone_number AS employee_phone,
+            e.whatsapp_enabled AS employee_whatsapp,
             c.name AS concept_name,
             c.frequency AS frequency
         FROM receipts r
         JOIN movements m ON m.id = r.movement_id
         JOIN concepts c ON c.id = m.concept_id
           LEFT JOIN properties p ON p.id = m.property_id
+          LEFT JOIN employees e ON e.id = m.employee_id
         WHERE r.id = ?
           AND r.is_deleted = 0
           AND m.is_deleted = 0
@@ -4318,17 +4365,14 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
       for month, name in MONTHS.items()
     )
     whatsapp_action = ""
-    if (
-        receipt["direction"] == "INGRESO"
-        and receipt["phone_number"]
-        and receipt["whatsapp_enabled"]
-    ):
+    whatsapp_phone, whatsapp_enabled = receipt_whatsapp_contact(receipt)
+    if whatsapp_phone and whatsapp_enabled:
         whatsapp_action = (
             f'<button class="button whatsapp" type="button" '
             f'onclick="prepareWhatsApp(this, {receipt_id}, \'/receipt/{receipt_id}.pdf\')">'
             f'Descargar PDF y abrir WhatsApp en {esc(whatsapp_browser_name())}</button>'
             f'<span class="muted">Enviar desde WhatsApp {esc(WHATSAPP_SENDER_PHONE)} '
-            f'a {esc(receipt["phone_number"])}</span>'
+            f'a {esc(whatsapp_phone)}</span>'
         )
     return f"""<!doctype html>
 <html lang="es">
@@ -4670,24 +4714,26 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
         receipt = conn.execute(
             """
             SELECT r.receipt_no, r.issued_date, r.direction, r.receipt_month,
-                   r.payer_name, m.amount_cents, m.period_month, m.period_year, (SELECT group_concat(mp.month) FROM movement_periods mp WHERE mp.movement_id=m.id) AS covered_months,
-                   p.phone_number, p.whatsapp_enabled
+                   r.payer_name, r.receiver_name, m.amount_cents, m.period_month, m.period_year,
+                   c.name AS concept_name,
+                   p.phone_number, p.whatsapp_enabled,
+                   e.phone_number AS employee_phone, e.whatsapp_enabled AS employee_whatsapp
             FROM receipts r
             JOIN movements m ON m.id = r.movement_id
+            JOIN concepts c ON c.id = m.concept_id
             LEFT JOIN properties p ON p.id = m.property_id
+            LEFT JOIN employees e ON e.id = m.employee_id
             WHERE r.id = ? AND r.is_deleted = 0 AND m.is_deleted = 0
             """,
             (receipt_id,),
         ).fetchone()
         if not receipt:
             raise ValueError("Recibo no encontrado.")
-        if receipt["direction"] != "INGRESO":
-            raise ValueError("WhatsApp solo esta disponible para recibos de ingreso.")
-        if not receipt["whatsapp_enabled"] or not receipt["phone_number"]:
-            raise ValueError("WhatsApp esta inactivo para esta propiedad.")
-        url = whatsapp_url(
-            receipt["phone_number"], receipt_whatsapp_message(receipt)
-        )
+        phone, enabled = receipt_whatsapp_contact(receipt)
+        if not enabled or not phone:
+            owner = "esta propiedad" if receipt["direction"] == "INGRESO" else "este empleado"
+            raise ValueError(f"WhatsApp esta inactivo o sin telefono para {owner}.")
+        url = whatsapp_url(phone, receipt_whatsapp_message(receipt))
         open_url_for_whatsapp(url)
 
     def update_receipt(self, conn, data) -> None:
@@ -4831,13 +4877,15 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
     def add_employee(self, conn, data) -> None:
         conn.execute(
             """
-            INSERT INTO employees (name, role, start_date, notes, updated_at, created_by, updated_by)
-            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)
+            INSERT INTO employees (name, role, start_date, phone_number, whatsapp_enabled,
+                                   notes, updated_at, created_by, updated_by)
+            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)
             """,
             (
                 data.get("name", ""),
                 data.get("role", ""),
                 data.get("start_date", ""),
+                *employee_contact(data),
                 data.get("notes", ""),
                 CURRENT_USER,
                 CURRENT_USER,
@@ -4852,6 +4900,8 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                 name = ?,
                 role = ?,
                 start_date = ?,
+                phone_number = ?,
+                whatsapp_enabled = ?,
                 active = ?,
                 notes = ?,
                 updated_at = CURRENT_TIMESTAMP,
@@ -4863,6 +4913,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                 data.get("name", ""),
                 data.get("role", ""),
                 data.get("start_date", ""),
+                *employee_contact(data),
                 parse_int(data.get("active")) or 0,
                 data.get("notes", ""),
                 CURRENT_USER,

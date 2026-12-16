@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS employees (
     name TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT '',
     start_date TEXT NOT NULL DEFAULT '',
+    phone_number TEXT NOT NULL DEFAULT '',
+    whatsapp_enabled INTEGER NOT NULL DEFAULT 0 CHECK (whatsapp_enabled IN (0, 1)),
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
     is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
     notes TEXT NOT NULL DEFAULT '',
@@ -443,6 +445,9 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     }
 
     add_column_if_missing(conn, "employees", "start_date", "TEXT NOT NULL DEFAULT ''")
+    # Telefono y envio de recibos por WhatsApp a los empleados (igual que las casas).
+    add_column_if_missing(conn, "employees", "phone_number", "TEXT NOT NULL DEFAULT ''")
+    add_column_if_missing(conn, "employees", "whatsapp_enabled", "INTEGER NOT NULL DEFAULT 0")
 
     phone_column_added = add_column_if_missing(
         conn, "properties", "phone_number", "TEXT NOT NULL DEFAULT ''"
