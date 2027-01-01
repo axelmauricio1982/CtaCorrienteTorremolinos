@@ -1118,6 +1118,38 @@ NAV_GROUPS = [
     ]),
 ]
 
+MOVEMENT_FORM_SCRIPT = """
+<script>
+(function () {
+  document.querySelectorAll('form.movement-form').forEach(function (form) {
+    var concept = form.elements.concept_id;
+    var property = form.querySelector('.field-property');
+    var employee = form.querySelector('.field-employee');
+    var hint = form.querySelector('.direction-hint');
+    if (!concept || !property || !employee) return;
+    function update() {
+      var option = concept.options[concept.selectedIndex];
+      var text = option ? option.text : '';
+      var direction = text.indexOf('Ingreso') === 0 ? 'ingreso' : (text.indexOf('Egreso') === 0 ? 'egreso' : '');
+      /* Un campo con dato elegido nunca se oculta */
+      property.hidden = direction === 'egreso' && !form.elements.property_id.value;
+      employee.hidden = direction === 'ingreso' && !form.elements.employee_id.value;
+      if (hint) {
+        hint.className = 'direction-hint ' + direction;
+        hint.textContent = direction === 'ingreso'
+          ? 'Ingreso: elija la casa que paga. Si el concepto lo requiere, se genera el recibo.'
+          : (direction === 'egreso' ? 'Egreso: elija el empleado o escriba el proveedor. Recuerde adjuntar el comprobante.' : '');
+      }
+    }
+    concept.addEventListener('change', update);
+    form.elements.property_id.addEventListener('change', update);
+    form.elements.employee_id.addEventListener('change', update);
+    update();
+  });
+})();
+</script>
+"""
+
 SIDEBAR_SCRIPT = """
 <script>
 (function () {
@@ -1185,6 +1217,8 @@ def page(title: str, body: str, active: str = "/") -> str:
     <main class="shell">{body}</main>
   </div>
   {SIDEBAR_SCRIPT}
+  {MOVEMENT_FORM_SCRIPT if 'movement-form' in body else ''}
+  {PERIOD_FILTER_SCRIPT if 'name="from"' in body else ''}
   {TABLE_SORT_SCRIPT}
   {RETURN_TO_LIST_SCRIPT}
 </body>
@@ -2798,6 +2832,53 @@ def calendar_month_options(selected: str = "") -> str:
     return "".join(options)
 
 
+def period_presets(path: str, start: str, end: str, extra: dict | None = None, months_param: int | None = None) -> str:
+    """Accesos rápidos de período: generan los mismos parámetros from/to que el filtro manual."""
+    today = date.today()
+    month_start = today.replace(day=1)
+    presets = [
+        ("Este mes", month_start, today, None),
+        ("Mes anterior", add_months(month_start, -1), month_start - timedelta(days=1), None),
+        ("Últimos 3 meses", add_months(month_start, -2), today, 3),
+        ("Últimos 6 meses", add_months(month_start, -5), today, 6),
+        ("Este año", date(today.year, 1, 1), today, 12),
+        ("Año anterior", date(today.year - 1, 1, 1), date(today.year - 1, 12, 31), 24),
+    ]
+    links = []
+    for label, first, last, months in presets:
+        params = {key: value for key, value in (extra or {}).items() if value not in (None, "")}
+        params.update({"from": first.isoformat(), "to": last.isoformat()})
+        if months_param is not None:
+            params["months"] = months or months_param
+        active = first.isoformat() == start and last.isoformat() == end
+        links.append(f'<a class="chip{" active" if active else ""}" href="{path}?{urlencode(params)}">{label}</a>')
+    return f'<div class="period-presets"><span>Período rápido:</span>{"".join(links)}</div>'
+
+
+PERIOD_FILTER_SCRIPT = """
+<script>
+(function () {
+  document.querySelectorAll('form.filters').forEach(function (form) {
+    var month = form.elements.month, from = form.elements.from, to = form.elements.to;
+    if (!month || !from || !to) return;
+    /* Al elegir fechas a mano, el mes calendario deja de aplicar (antes tenía prioridad sin avisar) */
+    [from, to].forEach(function (input) {
+      input.addEventListener('change', function () { month.value = ''; });
+    });
+    /* Al elegir un mes, las fechas muestran ese mes */
+    month.addEventListener('change', function () {
+      if (!month.value) return;
+      var parts = month.value.split('-');
+      var last = new Date(Number(parts[0]), Number(parts[1]), 0).getDate();
+      from.value = month.value + '-01';
+      to.value = month.value + '-' + String(last).padStart(2, '0');
+    });
+  });
+})();
+</script>
+"""
+
+
 def period_from_query(query, default_start: str, default_end: str):
     selected_month = query.get("month", [""])[0]
     if selected_month:
@@ -2992,28 +3073,37 @@ def render_movements(conn, query) -> str:
         {period_suggestion_script(conn)}
         {duplicate_warning_script(conn, "/movements")}
         <section class="split">
-          <form class="panel form-panel" method="post" action="/movements" enctype="multipart/form-data">
+          <form class="panel form-panel movement-form" method="post" action="/movements" enctype="multipart/form-data">
             <h2>Registrar movimiento</h2>
+            <fieldset class="form-block">
+              <legend><span>1</span> ¿Qué se registra?</legend>
             <label>Fecha <input name="movement_date" type="date" value="{date.today().isoformat()}" required></label>
             <label>Concepto
               <select name="concept_id" required>
                 {select_options(concepts, selected=next((row['id'] for row in concepts if row['name'] == 'Cuota ordinaria residencial' and row['direction'] == 'INGRESO'), None), label_fn=lambda row: f"{row['direction'].title()} - {row['name']}")}
               </select>
             </label>
+              <small class="direction-hint" role="status"></small>
+            <label>Monto <input name="amount" inputmode="decimal" placeholder="En blanco usa vigencia fija si existe"></label>
+            </fieldset>
+            <fieldset class="form-block">
+              <legend><span>2</span> ¿De quién o para quién?</legend>
             <div class="two-cols">
-              <label>Propiedad
+              <label class="field-property">Propiedad
                 <select name="property_id">
                   {select_options(properties, blank='No aplica', label_fn=lambda row: f"Casa {row['house_number']} - {row['owner_name']}")}
                 </select>
               </label>
-              <label>Empleado
+              <label class="field-employee">Empleado
                 <select name="employee_id">
                   {select_options(employees, blank='No aplica')}
                 </select>
               </label>
             </div>
             <label>Persona / proveedor externo <input name="counterparty" placeholder="Ej. Empresa eléctrica"></label>
-            <label>Monto <input name="amount" inputmode="decimal" placeholder="En blanco usa vigencia fija si existe"></label>
+            </fieldset>
+            <fieldset class="form-block">
+              <legend><span>3</span> Período que cubre</legend>
             <div class="two-cols">
               <label>Período mes
                 {period_selector([])}
@@ -3021,6 +3111,9 @@ def render_movements(conn, query) -> str:
               <label>Período año <input name="period_year" type="number" min="2000" max="2100" value="{year}"></label>
             </div>
             <small class="period-suggestion" role="status"></small>
+            </fieldset>
+            <fieldset class="form-block">
+              <legend><span>4</span> Detalle y comprobante</legend>
             <div class="two-cols">
               <label>Método de pago <input name="payment_method" placeholder="Efectivo, transferencia"></label>
               <label>Referencia <input name="reference" placeholder="Factura, boleta, cheque"></label>
@@ -3030,6 +3123,7 @@ def render_movements(conn, query) -> str:
             <label>Comprobante / evidencia (opcional)
               <input type="file" name="attachment" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf">
             </label>
+            </fieldset>
             <button class="button primary" type="submit">Guardar movimiento</button>
           </form>
 
@@ -3116,36 +3210,48 @@ def render_movement_form(conn, movement_id: int) -> str:
         f"""
         {duplicate_warning_script(conn, "/movements/update", movement['id'])}
         <section class="panel narrow">
-          <form class="form-panel" method="post" action="/movements/update" enctype="multipart/form-data">
+          <form class="form-panel movement-form" method="post" action="/movements/update" enctype="multipart/form-data">
             <input type="hidden" name="id" value="{movement['id']}">
             <h2>Editar movimiento</h2>
             <p class="muted">Al cambiar el concepto, el recibo se actualiza o se genera según la configuración del concepto.</p>
+            <fieldset class="form-block">
+              <legend><span>1</span> ¿Qué se registra?</legend>
             <label>Fecha <input name="movement_date" type="date" value="{esc(movement['movement_date'])}" required></label>
             <label>Concepto
               <select name="concept_id" required>
                 {select_options(concepts, movement['concept_id'], label_fn=lambda row: f"{row['direction'].title()} - {row['name']}")}
               </select>
             </label>
+              <small class="direction-hint" role="status"></small>
+            <label>Monto <input name="amount" inputmode="decimal" value="{money_input(movement['amount_cents'])}" required></label>
+            </fieldset>
+            <fieldset class="form-block">
+              <legend><span>2</span> ¿De quién o para quién?</legend>
             <div class="two-cols">
-              <label>Propiedad
+              <label class="field-property">Propiedad
                 <select name="property_id">
                   {select_options(properties, movement['property_id'], blank='No aplica', label_fn=lambda row: f"Casa {row['house_number']} - {row['owner_name']}")}
                 </select>
               </label>
-              <label>Empleado
+              <label class="field-employee">Empleado
                 <select name="employee_id">
                   {select_options(employees, movement['employee_id'], blank='No aplica')}
                 </select>
               </label>
             </div>
             <label>Persona / proveedor externo <input name="counterparty" value="{esc(movement['counterparty'])}"></label>
-            <label>Monto <input name="amount" inputmode="decimal" value="{money_input(movement['amount_cents'])}" required></label>
+            </fieldset>
+            <fieldset class="form-block">
+              <legend><span>3</span> Período que cubre</legend>
             <div class="two-cols">
               <label>Período mes
                 {period_selector(movement_months(conn, movement))}
               </label>
               <label>Período año <input name="period_year" type="number" min="2000" max="2100" value="{esc(movement['period_year'] or '')}"></label>
             </div>
+            </fieldset>
+            <fieldset class="form-block">
+              <legend><span>4</span> Detalle y comprobante</legend>
             <div class="two-cols">
               <label>Método de pago <input name="payment_method" value="{esc(movement['payment_method'])}"></label>
               <label>Referencia <input name="reference" value="{esc(movement['reference'])}"></label>
@@ -3156,6 +3262,7 @@ def render_movement_form(conn, movement_id: int) -> str:
             <label>Agregar comprobante / evidencia
               <input type="file" name="attachment" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf">
             </label>
+            </fieldset>
             <div class="actions">
               <button class="button primary" type="submit">Guardar cambios</button>
               <a class="button" href="/movements">Cancelar</a>
@@ -3424,6 +3531,7 @@ def render_account_statement(conn, query) -> str:
           <div class="section-head">
             <h2>Cuenta corriente por casa/contribuyente</h2>
           </div>
+          {period_presets("/accounts", start, end, {"property_id": selected_property})}
           <form class="filters" method="get" action="/accounts">
             <label>Casa
               <select name="property_id">
@@ -3721,9 +3829,15 @@ def render_payment_matrix(conn, query, matrix):
     notes = []
     status_class = {'paid': 'quota-paid', 'partial': 'quota-pending', 'pending': 'quota-pending',
                     'future': 'quota-future', 'outside': 'quota-outside', 'none': 'quota-outside'}
+    start_year, start_month = int(matrix["start"][:4]), int(matrix["start"][5:7])
+    pre_start = set(range(1, start_month)) if start_year == matrix["year"] else set()
+
+    def pre(month):
+        return " pre-start" if month in pre_start else ""
+
     for row in matrix['rows']:
         cells = []
-        for cell in row['cells']:
+        for month_no, cell in enumerate(row['cells'], 1):
             tooltip = '; '.join(f"{payment['receipt_no'] or 'Movimiento ' + str(payment['id'])}: recibido {format_date(payment['movement_date'])}" for payment in cell['payments'])
             if cell['status'] == 'paid':
                 text = matrix_amount(cell['amount'])
@@ -3732,7 +3846,7 @@ def render_payment_matrix(conn, query, matrix):
             else:
                 text = matrix_amount(cell['expected'])
                 tooltip = f"{STATUS_LABELS[cell['status']]}: cuota esperada {format_money(cell['expected'])}"
-            cells.append(f'<td class="quota-{cell["status"]} quota-amount" title="{esc(tooltip or STATUS_LABELS[cell["status"]])}">{text}</td>')
+            cells.append(f'<td class="quota-{cell["status"]} quota-amount{pre(month_no)}" title="{esc(tooltip or STATUS_LABELS[cell["status"]])}">{text}</td>')
         pending_text = ', '.join(f"{MONTHS[int(period[5:7])].title()} {period[:4]}" for period in row['pending'])
         contribution_cells = ''.join(
             f'<td class="{status_class.get(row["contribution_status"][key], "")} quota-amount">{esc(contribution_cell_text(row, key))}</td>'
@@ -3754,8 +3868,8 @@ def render_payment_matrix(conn, query, matrix):
             )
     totals = matrix['totals']
     footer = f'''<tfoot>
-      <tr><th scope="row">Total</th><td>Pagado</td>{''.join(f'<td class="quota-amount">{matrix_amount(v)}</td>' for v in totals['months'])}{''.join(f'<td class="quota-amount">{matrix_amount(totals["contributions"][key])}</td>' for key, _ in CONTRIBUTIONS)}<td class="quota-amount"><strong>{matrix_amount(totals['paid'])}</strong></td><td></td><td></td><td></td></tr>
-      <tr><th scope="row">Total</th><td>Esperado</td>{''.join(f'<td class="quota-amount">{matrix_amount(v)}</td>' for v in totals['months_expected'])}{''.join(f'<td class="quota-amount">{matrix_amount(totals["contributions_expected"][key])}</td>' for key, _ in CONTRIBUTIONS)}<td></td><td class="quota-amount"><strong>{matrix_amount(totals['expected'])}</strong></td><td></td><td></td></tr>
+      <tr><th scope="row">Total</th><td>Pagado</td>{''.join(f'<td class="quota-amount{pre(i)}">{matrix_amount(v)}</td>' for i, v in enumerate(totals['months'], 1))}{''.join(f'<td class="quota-amount">{matrix_amount(totals["contributions"][key])}</td>' for key, _ in CONTRIBUTIONS)}<td class="quota-amount"><strong>{matrix_amount(totals['paid'])}</strong></td><td></td><td></td><td></td></tr>
+      <tr><th scope="row">Total</th><td>Esperado</td>{''.join(f'<td class="quota-amount{pre(i)}">{matrix_amount(v)}</td>' for i, v in enumerate(totals['months_expected'], 1))}{''.join(f'<td class="quota-amount">{matrix_amount(totals["contributions_expected"][key])}</td>' for key, _ in CONTRIBUTIONS)}<td></td><td class="quota-amount"><strong>{matrix_amount(totals['expected'])}</strong></td><td></td><td></td></tr>
     </tfoot>'''
     balance_rows = ''.join(
         f"<tr><th scope=\"row\">{esc(item['label'])}</th><td class=\"quota-amount\">{format_money(item['income'])}</td>"
@@ -3789,7 +3903,8 @@ def render_payment_matrix(conn, query, matrix):
       </details>
       <div class="quota-legend"><span class="quota-paid">Pagado</span><span class="quota-pending">Pendiente</span><span class="quota-future">Por vencer</span><span class="quota-outside">Sin historial</span></div>
       {warning}
-      <div class="table-wrap quota-matrix-wrap"><table class="quota-matrix"><thead><tr><th>Casa</th><th>Propietario</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}{''.join(f'<th>{label}</th>' for _, label in CONTRIBUTIONS)}<th>Total pagado</th><th>Esperado del año</th><th>Pendientes del año</th><th>Pendientes acumulados al corte</th></tr></thead><tbody>{''.join(rows)}</tbody>{footer}</table></div>
+      {f"""<label class="matrix-toggle"><input type="checkbox" onchange="document.getElementById('quota-matrix').classList.toggle('show-pre-start', this.checked)"> Mostrar {MONTHS[1]}{'' if start_month == 2 else ' a ' + MONTHS[start_month - 1]} (antes del inicio del registro)</label>""" if pre_start else ''}
+      <div class="table-wrap quota-matrix-wrap"><table class="quota-matrix sticky-cols" id="quota-matrix"><thead><tr><th>Casa</th><th>Propietario</th>{''.join(f'<th class="{pre(number).strip()}">{name.title()}</th>' for number, name in MONTHS.items())}{''.join(f'<th>{label}</th>' for _, label in CONTRIBUTIONS)}<th>Total pagado</th><th>Esperado del año</th><th>Pendientes del año</th><th>Pendientes acumulados al corte</th></tr></thead><tbody>{''.join(rows)}</tbody>{footer}</table></div>
       {contribution_summary}
       <aside class="quota-arrears" aria-label="Casas con varias cuotas pendientes">
         <h3>Casas con más de una cuota pendiente al {format_date(matrix['cutoff'])}</h3>
@@ -3938,6 +4053,7 @@ def render_reports(conn, query) -> str:
             <a class="button primary" href="/expense-matrix">Egresos por mes</a>
             <a class="button" href="{report_pdf_url}">Descargar PDF</a>
           </div>
+          {period_presets("/reports", start, end, {"property_id": property_id}, months_count)}
           <form class="filters" method="get" action="/reports">
             <label>Casa
               <select name="property_id">
@@ -3953,7 +4069,7 @@ def render_reports(conn, query) -> str:
             </label>
             <label>Desde <input type="date" name="from" value="{esc(start)}"></label>
             <label>Hasta <input type="date" name="to" value="{esc(end)}"></label>
-            <label>Cantidad de meses
+            <label>Meses en el comparativo
               <select name="months">
                 {''.join(f'<option value="{count}"{" selected" if count == months_count else ""}>{count} meses</option>' for count in (3, 6, 9, 12, 18, 24))}
               </select>
@@ -4093,6 +4209,7 @@ def render_cashflow(conn, query) -> str:
             <h2>Flujo de caja</h2>
             <a href="/cashflow.csv?{params}">Exportar CSV</a>
           </div>
+          {period_presets("/cashflow", start, end)}
           <form class="filters" method="get" action="/cashflow">
             <label>Mes calendario
               <select name="month">

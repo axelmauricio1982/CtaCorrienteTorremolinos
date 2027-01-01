@@ -1796,3 +1796,151 @@ td.num {
     flex-wrap: wrap;
   }
 }
+
+/* ---- Fase 3: Matriz de cuotas ---- */
+/* Meses antes del inicio del registro: ocultos salvo que se pidan */
+.quota-matrix:not(.show-pre-start) .pre-start {
+  display: none;
+}
+
+.quota-matrix.sticky-cols {
+  min-width: 100%;
+}
+
+/* Casa y Propietario quedan fijas al desplazarse a los lados */
+.quota-matrix.sticky-cols tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 95px;
+  min-width: 95px;
+  max-width: 95px;
+  background: var(--surface);
+}
+
+.quota-matrix.sticky-cols tr > :nth-child(2) {
+  position: sticky;
+  left: 95px;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: 6px 0 8px -6px rgba(18, 34, 68, 0.25);
+}
+
+.quota-matrix.sticky-cols thead tr > :first-child,
+.quota-matrix.sticky-cols thead tr > :nth-child(2),
+.quota-matrix.sticky-cols tfoot tr > :first-child,
+.quota-matrix.sticky-cols tfoot tr > :nth-child(2) {
+  background: var(--surface-muted);
+}
+
+.matrix-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* ---- Fase 3: accesos rápidos de período ---- */
+.period-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+
+.period-presets > span {
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.chip {
+  padding: 5px 12px;
+  color: var(--primary-strong);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.chip:hover {
+  background: var(--surface-muted);
+  text-decoration: none;
+}
+
+.chip.active {
+  color: #ffffff;
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+/* ---- Fase 3: formulario de movimientos por bloques ---- */
+.form-block {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 14px 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcff;
+}
+
+.form-block legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  color: var(--primary-strong);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.form-block legend span {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: #ffffff;
+  background: var(--primary);
+  border-radius: 50%;
+  font-size: 12px;
+}
+
+.movement-form [hidden] {
+  display: none !important;
+}
+
+.direction-hint {
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.direction-hint:empty {
+  display: none;
+}
+
+.direction-hint.ingreso {
+  color: var(--income);
+}
+
+.direction-hint.egreso {
+  color: var(--expense);
+}
+
+label.matrix-toggle {
+  display: inline-flex;
+  flex-direction: row;
+  width: auto;
+}
+
+label.matrix-toggle input {
+  width: auto;
+  min-width: 0;
+  margin: 0;
+}
