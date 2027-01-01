@@ -185,6 +185,81 @@ RETURN_TO_LIST_SCRIPT = """
 """
 
 
+TOAST_SCRIPT = """
+<div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="false"></div>
+<script>
+(function () {
+  var TITLES = {success: 'Listo', warning: 'Atención', error: 'No se pudo completar', info: 'Información'};
+  var ICONS = {
+    success: '<path d="M20 6 9 17l-5-5"/>',
+    warning: '<path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+    error: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'
+  };
+  var DURATION = {success: 5000, info: 6000, warning: 9000, error: 0};
+  function stack() { return document.getElementById('toast-stack'); }
+  function close(toast) {
+    if (!toast || toast.classList.contains('leaving')) return;
+    toast.classList.add('leaving');
+    setTimeout(function () { toast.remove(); }, 220);
+  }
+  function showToast(type, message, title) {
+    var host = stack();
+    if (!host || !message) return null;
+    if (!TITLES[type]) type = 'info';
+    var toast = document.createElement('div');
+    toast.className = 'toast toast-' + type;
+    toast.setAttribute('role', type === 'error' || type === 'warning' ? 'alert' : 'status');
+    toast.innerHTML = '<span class="toast-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + ICONS[type] + '</svg></span>' +
+      '<div class="toast-body"><strong class="toast-title"></strong><p class="toast-text"></p></div>' +
+      '<button type="button" class="toast-close" aria-label="Cerrar notificación">&times;</button>';
+    toast.querySelector('.toast-title').textContent = title || TITLES[type];
+    toast.querySelector('.toast-text').textContent = message;
+    toast.querySelector('.toast-close').addEventListener('click', function () { close(toast); });
+    var ms = DURATION[type];
+    if (ms) {
+      toast.style.setProperty('--toast-duration', ms + 'ms');
+      toast.classList.add('timed');
+      var timer = setTimeout(function () { close(toast); }, ms);
+      toast.addEventListener('mouseenter', function () { clearTimeout(timer); toast.classList.add('paused'); });
+      toast.addEventListener('mouseleave', function () { toast.classList.remove('paused'); timer = setTimeout(function () { close(toast); }, 2500); });
+    }
+    host.appendChild(toast);
+    while (host.children.length > 4) host.firstElementChild.remove();
+    return toast;
+  }
+  window.showToast = showToast;
+  document.querySelectorAll('[data-toast]').forEach(function (el) {
+    var text = el.getAttribute('data-toast-message') || el.textContent.trim();
+    showToast(el.getAttribute('data-toast'), text, el.getAttribute('data-toast-title') || '');
+    if (el.hasAttribute('data-toast-only')) el.classList.add('toasted');
+  });
+  if (window.history && window.history.replaceState && /[?&](ok|sync_message|refreshed)=/.test(window.location.search)) {
+    var url = new URL(window.location.href);
+    ['ok', 'sync_message', 'refreshed'].forEach(function (key) { url.searchParams.delete(key); });
+    window.history.replaceState(null, '', url.pathname + (url.search || '') + url.hash);
+  }
+  var warned = null;
+  document.addEventListener('invalid', function (event) {
+    var form = event.target.form;
+    if (!form || warned === form) return;
+    warned = form;
+    setTimeout(function () { warned = null; }, 800);
+    var names = [];
+    form.querySelectorAll(':invalid').forEach(function (field) {
+      if (field.tagName === 'FIELDSET') return;
+      var label = field.closest('label');
+      var text = label ? (label.childNodes[0] && label.childNodes[0].textContent || label.textContent).trim() : (field.name || '');
+      text = text.replace(/\\s+/g, ' ').slice(0, 40);
+      if (text && names.indexOf(text) < 0) names.push(text);
+    });
+    showToast('warning', names.length ? 'Revise estos campos: ' + names.slice(0, 4).join(', ') + '.' : 'Revise los campos obligatorios del formulario.', 'Faltan datos');
+  }, true);
+})();
+</script>
+"""
+
+
 TABLE_SORT_SCRIPT = """
 <script>
 (function () {
@@ -1221,6 +1296,7 @@ def page(title: str, body: str, active: str = "/") -> str:
   {PERIOD_FILTER_SCRIPT if 'name="from"' in body else ''}
   {TABLE_SORT_SCRIPT}
   {RETURN_TO_LIST_SCRIPT}
+  {TOAST_SCRIPT}
 </body>
 </html>"""
 
@@ -1245,10 +1321,12 @@ def merge_back_location(location: str, back: str) -> str:
 def notice(query: dict[str, list[str]]) -> str:
   sync_message = query.get("sync_message", [""])[0]
   if sync_message:
-    return f'<div class="notice">{esc(sync_message)}</div>'
+    kind = "warning" if "pendiente" in sync_message.lower() else "success"
+    title = "Sincronización con pendientes" if kind == "warning" else "Sincronización completada"
+    return f'<div class="notice notice-{kind}" data-toast="{kind}" data-toast-title="{title}" data-toast-only>{esc(sync_message)}</div>'
   if "ok" not in query:
     return ""
-  return '<div class="notice">Operación registrada correctamente.</div>'
+  return '<div class="notice notice-success" data-toast="success" data-toast-title="Guardado" data-toast-only>Operación registrada correctamente.</div>'
 
 
 def sync_status() -> dict[str, str]:
@@ -1823,10 +1901,11 @@ def status_badge(active: int, is_deleted: int = 0) -> str:
 
 def error_page(message: str, status: int = 400) -> tuple[str, int]:
     content = f"""
-    <section class="panel narrow">
+    <section class="panel narrow error-panel" role="alert">
       <h2>No se pudo completar</h2>
-      <p>{esc(message)}</p>
-      <p><a class="button" href="javascript:history.back()">Volver</a></p>
+      <p class="error-message">{esc(message)}</p>
+      <p class="muted">Sus datos no se guardaron. Regrese al formulario para corregirlos; lo que escribió se conserva.</p>
+      <p><a class="button primary" href="javascript:history.back()">Volver al formulario</a></p>
     </section>
     """
     return page("Error", content), status
@@ -2054,7 +2133,8 @@ def render_onedrive_settings(conn, query) -> str:
         "idle": "No conectado",
     }
     message = query.get("message", [""])[0]
-    message_html = f'<div class="notice">{esc(message)}</div>' if message else ""
+    message_kind = "warning" if message and "Quedan 0 pendiente" not in message and "pendiente" in message else "info"
+    message_html = f'<div class="notice notice-{message_kind}" data-toast="{message_kind}" data-toast-title="OneDrive">{esc(message)}</div>' if message else ""
 
     if status_name == "pending":
         action_html = f"""
@@ -3881,7 +3961,7 @@ def render_payment_matrix(conn, query, matrix):
       <p class="muted">Vacaciones, Bono 14 y Aguinaldo pueden <strong>sumar</strong> (ingreso: aporte de los residentes) o <strong>restar</strong> (egreso: pago al empleado). La diferencia indica cuánto sobra (positivo) o falta por reunir (negativo).</p>
       <div class="table-wrap"><table><thead><tr><th>Rubro</th><th>Aportado por vecinos (suma, incluye cuota integrada)</th><th>Pagado al personal (resta)</th><th>Diferencia</th></tr></thead><tbody>{balance_rows}</tbody></table></div>'''
     paid_houses = sum(not row['pending'] for row in matrix['house_rows'])
-    warning = f'<p class="notice">Hay {matrix["unassigned"]} pago(s) de cuota sin mes identificado. No se asignan a un mes automáticamente; revise sus movimientos.</p>' if matrix['unassigned'] else ''
+    warning = f'<p class="notice notice-warning">Hay {matrix["unassigned"]} pago(s) de cuota sin mes identificado. No se asignan a un mes automáticamente; revise sus movimientos.</p>' if matrix['unassigned'] else ''
     return page('Matriz de cuotas', f'''
     <section class="panel">
       <div class="section-head"><h2>Cuotas por casa y mes — {matrix['year']}</h2>
@@ -4592,7 +4672,7 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
         <button class="button" onclick="window.print()" title="Guarda {esc(pdf_filename)}">Imprimir / Guardar PDF</button>
       </div>
     </div>
-    {'<div class="notice">Datos del recibo actualizados con la información actual.</div>' if refreshed else ''}
+    {'<div class="notice notice-success" data-toast="success" data-toast-title="Recibo actualizado" data-toast-only>Datos del recibo actualizados con la información actual.</div>' if refreshed else ''}
     <details class="receipt-advanced">
       <summary>Opciones avanzadas del recibo</summary>
       <div class="receipt-advanced-body">
@@ -4674,15 +4754,21 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
           headers: {{'Content-Type': 'application/x-www-form-urlencoded'}},
           body: new URLSearchParams({{receipt_id: receiptId}})
         }});
-        if (!response.ok) throw new Error((await response.text()).replace(/<[^>]*>/g, ' ').trim().slice(0, 300) || 'No se pudo abrir WhatsApp Web.');
+        if (!response.ok) {{
+          var html = await response.text();
+          var found = new DOMParser().parseFromString(html, 'text/html').querySelector('.error-message');
+          throw new Error((found ? found.textContent : html.replace(/<[^>]*>/g, ' ')).trim().slice(0, 300) || 'No se pudo abrir WhatsApp Web.');
+        }}
+        if (window.showToast) window.showToast('success', 'Se descargó el PDF y se abrió WhatsApp Web. Adjunte el archivo en el chat.', 'WhatsApp listo');
       }} catch (error) {{
-        window.alert(error.message);
+        if (window.showToast) window.showToast('error', error.message, 'WhatsApp no disponible'); else window.alert(error.message);
       }} finally {{
         button.disabled = false;
         button.textContent = originalText;
       }}
     }}
   </script>
+  {TOAST_SCRIPT}
 </body>
 </html>"""
 
