@@ -255,17 +255,20 @@ nav a:hover {
   border-radius: 2px;
 }
 
-.legend-income,
-.legend-final {
-  background: #2563eb;
+.legend-income {
+  background: var(--income);
 }
 
 .legend-expense {
-  background: #dc2626;
+  background: var(--expense);
 }
 
 .legend-opening {
-  background: #0f2f5f;
+  background: #9fb0aa;
+}
+
+.legend-final {
+  background: #2563eb;
 }
 
 .chart-area {
@@ -319,19 +322,19 @@ nav a:hover {
 }
 
 .chart-income {
-  background: #2563eb;
+  background: var(--income);
 }
 
 .chart-expense {
-  background: #dc2626;
+  background: var(--expense);
 }
 
 .chart-bar.chart-opening {
-  background: #0f2f5f;
+  background: #9fb0aa;
 }
 
 .chart-bar.chart-final {
-  background: #60a5fa;
+  background: #2563eb;
 }
 
 .chart-bar {
@@ -1403,11 +1406,8 @@ tr:last-child td {
 .period-suggestion { display: block; line-height: 1.4; color: var(--primary-strong); }
 .period-suggestion:empty { display: none; }
 
-.report-payments-table { min-width: 1200px; }
+/* Reportes: usa el mismo diseño de columnas que Movimientos (.movements-table) */
 .report-payments-table th, .report-payments-table td { vertical-align: top; }
-.report-payments-table td:nth-child(2) { min-width: 130px; }
-.report-payments-table td:nth-child(4), .report-payments-table td:nth-child(5) { min-width: 160px; }
-.report-payments-table td:nth-child(6), .report-payments-table td:nth-child(7) { white-space: nowrap; }
 .quota-matrix { min-width: 1600px; }
 .quota-matrix td, .quota-matrix th { font-size: 12px; text-align: center; }
 .quota-matrix td:nth-child(2) { min-width: 170px; text-align: left; }
@@ -1451,3 +1451,28 @@ tr:last-child td {
 .expense-matrix tr.expense-group th { background: #eef3f1; text-align: left; font-weight: 700; }
 .expense-matrix tr.expense-subtotal th, .expense-matrix tr.expense-subtotal td { font-weight: 700; border-top: 1px solid var(--line); }
 .expense-matrix tfoot th { text-align: left; }
+
+/* Montos: alineados a la derecha y con dígitos del mismo ancho para compararlos en columna */
+th.num,
+td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Inicio: "Apagar servidor" separado de los botones de sincronización */
+.sync-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  font-size: 13px;
+}
+
+.sync-footer form {
+  margin: 0;
+}

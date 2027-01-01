@@ -135,13 +135,13 @@ class WhatsAppTests(unittest.TestCase):
         self.assertNotIn("Descargar PDF y abrir WhatsApp en", disabled_page)
 
     def test_employee_whatsapp_requires_phone(self):
-        with self.assertRaisesRegex(ValueError, "telefono"):
+        with self.assertRaisesRegex(ValueError, "teléfono"):
             app.employee_contact({"phone_number": "", "whatsapp_enabled": "1"})
 
     def test_normalizes_supported_guatemalan_phone_formats(self):
         self.assertEqual(app.normalize_phone_number("5841 - 0466"), "5841-0466")
         self.assertEqual(app.normalize_phone_number("+502 5223 2471"), "5223-2471")
-        with self.assertRaisesRegex(ValueError, "8 digitos"):
+        with self.assertRaisesRegex(ValueError, "8 dígitos"):
             app.normalize_phone_number("123")
         self.assertEqual(
             app.whatsapp_url("5223-2471", "Mensaje de prueba"),

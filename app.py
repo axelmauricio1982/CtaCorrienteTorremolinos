@@ -271,7 +271,7 @@ SHUTDOWN_SCRIPT = """
     fetch('/onedrive/status', { cache: 'no-store' })
       .then(function () { retry(attempt); })
       .catch(function () {
-        statusEl.textContent = 'Servidor apagado correctamente. Ya puedes cerrar esta pestana.';
+        statusEl.textContent = 'Servidor apagado correctamente. Ya puedes cerrar esta pestaña.';
       });
   }
 
@@ -310,7 +310,7 @@ def normalize_phone_number(value: object) -> str:
     if digits.startswith("502") and len(digits) == 11:
         digits = digits[3:]
     if len(digits) != 8:
-        raise ValueError("El numero de telefono debe contener 8 digitos.")
+        raise ValueError("El número de teléfono debe contener 8 dígitos.")
     return f"{digits[:4]}-{digits[4:]}"
 
 
@@ -319,7 +319,7 @@ def employee_contact(data) -> tuple[str, int]:
     phone_number = normalize_phone_number(data.get("phone_number", ""))
     whatsapp_enabled = 1 if parse_int(data.get("whatsapp_enabled")) else 0
     if whatsapp_enabled and not phone_number:
-        raise ValueError("Debe registrar un numero de telefono para activar WhatsApp.")
+        raise ValueError("Debe registrar un número de teléfono para activar WhatsApp.")
     return phone_number, whatsapp_enabled
 
 
@@ -1109,7 +1109,7 @@ def page(title: str, body: str, active: str = "/") -> str:
 <body>
   <header class="topbar">
     <div>
-      <p class="eyebrow">Administracion</p>
+      <p class="eyebrow">Administración</p>
       <h1>{APP_NAME}</h1>
     </div>
     <nav>{nav}</nav>
@@ -1144,7 +1144,7 @@ def notice(query: dict[str, list[str]]) -> str:
     return f'<div class="notice">{esc(sync_message)}</div>'
   if "ok" not in query:
     return ""
-  return '<div class="notice">Operacion registrada correctamente.</div>'
+  return '<div class="notice">Operación registrada correctamente.</div>'
 
 
 def sync_status() -> dict[str, str]:
@@ -1703,7 +1703,7 @@ def pagination(path: str, page: int, total: int, key: str = "page") -> str:
     return f"""
     <div class="pagination">
       <a class="button small{previous_disabled}" href="{previous_href}">Anterior</a>
-      <span>Pagina {page} de {total_pages}</span>
+      <span>Página {page} de {total_pages}</span>
       <a class="button small{next_disabled}" href="{next_href}">Siguiente</a>
     </div>
     """
@@ -1955,7 +1955,7 @@ def render_onedrive_settings(conn, query) -> str:
     if status_name == "pending":
         action_html = f"""
         <div class="device-login">
-          <p>Abre el sitio de Microsoft e ingresa este codigo:</p>
+          <p>Abre el sitio de Microsoft e ingresa este código:</p>
           <strong class="device-code">{esc(status.get('user_code', ''))}</strong>
           <a class="button primary" href="{esc(status.get('verification_uri', 'https://microsoft.com/devicelogin'))}" target="_blank" rel="noopener">Abrir Microsoft</a>
           <p class="muted">Esta pagina se actualizara cuando Microsoft confirme el acceso.</p>
@@ -1995,7 +1995,7 @@ def render_onedrive_settings(conn, query) -> str:
           <div class="section-head">
             <div>
               <h2>Respaldo seguro en OneDrive</h2>
-              <p class="muted">Las evidencias se guardan primero en este equipo y despues se cargan a una carpeta privada de la aplicacion.</p>
+              <p class="muted">Las evidencias se guardan primero en este equipo y después se cargan a una carpeta privada de la aplicación.</p>
             </div>
             <span class="cloud-status {esc(status_name)}">{esc(status_labels.get(status_name, status_name))}</span>
           </div>
@@ -2021,7 +2021,7 @@ def render_onedrive_settings(conn, query) -> str:
             <p>{esc(status.get('message', ''))}</p>
             {action_html}
           </div>
-          <p class="muted security-note">La aplicacion nunca recibe ni almacena tu contrasena. Microsoft entrega un token local protegido por permisos del sistema.</p>
+          <p class="muted security-note">La aplicación nunca recibe ni almacena tu contraseña. Microsoft entrega un token local protegido por permisos del sistema.</p>
         </section>
         """,
         "/onedrive",
@@ -2072,7 +2072,7 @@ def render_dashboard(conn, query) -> str:
 
     rows = "".join(movement_row(row, include_balance=False, show_period=True) for row in last_movements)
     if not rows:
-        rows = '<tr><td colspan="8" class="muted">Aun no hay movimientos registrados.</td></tr>'
+        rows = '<tr><td colspan="8" class="muted">Aún no hay movimientos registrados.</td></tr>'
     synchronization = sync_status()
     cloud = onedrive_connection_status(ONEDRIVE_TOKEN_CACHE)
     cloud_pending = onedrive_pending_count(conn)
@@ -2118,35 +2118,38 @@ def render_dashboard(conn, query) -> str:
 
         <section class="panel sync-panel">
           <div class="section-head">
-            <div><h2>Sincronizacion de datos</h2><p class="muted">Push respalda la base y las evidencias. Pull restaura la base y descarga las evidencias sin modificar el codigo fuente.</p></div>
+            <div><h2>Sincronización de datos</h2><p class="muted">Respaldar (Push) guarda la base y las evidencias en GitHub. Restaurar (Pull) recupera la base y descarga las evidencias sin modificar el código fuente.</p></div>
             <div class="toolbar sync-actions">
-              <form method="post" action="/sync" onsubmit="return confirm('¿Restaurar la base de datos y sincronizar las evidencias desde GitHub? El codigo fuente no cambiara.');"><input type="hidden" name="action" value="pull"><button class="button" type="submit">Pull de datos</button></form>
-              <form method="post" action="/sync" onsubmit="return confirm('Se respaldaran solamente la base de datos y las evidencias. Tambien se reintentara copiar a OneDrive cualquier evidencia pendiente. ¿Continuar?');"><input type="hidden" name="action" value="push"><button class="button primary" type="submit">Push de datos</button></form>
-              <form method="post" action="/shutdown" onsubmit="return confirm('Se hara un Push de datos y, si se completa, se apagara el servidor. ¿Continuar?');"><button class="button danger" type="submit">Apagar servidor (Off)</button></form>
+              <form method="post" action="/sync" onsubmit="return confirm('¿Restaurar la base de datos y sincronizar las evidencias desde GitHub? El código fuente no cambiará.');"><input type="hidden" name="action" value="pull"><button class="button" type="submit">Restaurar datos (Pull)</button></form>
+              <form method="post" action="/sync" onsubmit="return confirm('Se respaldarán solamente la base de datos y las evidencias. También se reintentará copiar a OneDrive cualquier evidencia pendiente. ¿Continuar?');"><input type="hidden" name="action" value="push"><button class="button primary" type="submit">Respaldar datos (Push)</button></form>
             </div>
           </div>
           <div class="sync-history">
-            <div><span>Ultimo Push</span><strong>{esc(synchronization['push'])}</strong>{f'<small>Commit {esc(synchronization["push_commit"])}</small>' if synchronization['push_commit'] else ''}</div>
-            <div><span>Ultimo Pull</span><strong>{esc(synchronization['pull'])}</strong></div>
+            <div><span>Último respaldo (Push)</span><strong>{esc(synchronization['push'])}</strong>{f'<small>Commit {esc(synchronization["push_commit"])}</small>' if synchronization['push_commit'] else ''}</div>
+            <div><span>Última restauración (Pull)</span><strong>{esc(synchronization['pull'])}</strong></div>
             <div><span>OneDrive</span><strong>{'Conectado por API' if cloud.get('connected') else ('Carpeta local disponible' if ONEDRIVE_LOCAL_FOLDER.is_dir() else 'No conectado')}</strong><small>{cloud_pending} evidencia(s) pendiente(s) de copiar a OneDrive; no afecta el respaldo en GitHub</small></div>
+          </div>
+          <div class="sync-footer">
+            <span class="muted">Al terminar la jornada: respalda los datos y apaga el servidor.</span>
+            <form method="post" action="/shutdown" onsubmit="return confirm('Se hará un respaldo de datos (Push) y, si se completa, se apagará el servidor. ¿Continuar?');"><button class="button small danger" type="submit">Apagar servidor</button></form>
           </div>
         </section>
 
         <section class="panel">
           <div class="section-head">
-            <h2>Ultimos movimientos</h2>
+            <h2>Últimos movimientos</h2>
             <a href="/movements">Ver todos</a>
           </div>
           <div class="table-wrap">
-            <table>
+            <table class="recent-table">
               <thead>
                 <tr>
                   <th>Fecha</th>
-                  <th>Periodo</th>
+                  <th>Período</th>
                   <th>Tipo</th>
                   <th>Concepto</th>
-                  <th>Ingreso</th>
-                  <th>Egreso</th>
+                  <th class="num">Ingreso</th>
+                  <th class="num">Egreso</th>
                   <th class="col-reference">Referencia</th>
                   <th>Recibo</th>
                 </tr>
@@ -2162,7 +2165,7 @@ def render_dashboard(conn, query) -> str:
           </div>
           <form class="chart-filters" method="get" action="/">
             <div class="month-choices">{dashboard_month_options(selected_chart_months)}</div>
-            <button class="button primary" type="submit">Actualizar grafica</button>
+            <button class="button primary" type="submit">Actualizar gráfica</button>
           </form>
           {chart}
         </section>
@@ -2203,7 +2206,7 @@ def render_properties(conn, query) -> str:
               <a class="button small" href="/properties/edit?id={row['id']}">Editar</a>
               <form method="post" action="/properties/delete">
                 <input type="hidden" name="id" value="{row['id']}">
-                <button class="button small danger" type="submit" onclick="return confirm('Eliminar logicamente esta propiedad?')">Eliminar</button>
+                <button class="button small danger" type="submit" onclick="return confirm('¿Eliminar lógicamente esta propiedad?')">Eliminar</button>
               </form>
             </div>
           </td>
@@ -2224,7 +2227,7 @@ def render_properties(conn, query) -> str:
           </div>
           <div class="table-wrap">
             <table class="properties-table">
-              <thead><tr><th>Casa</th><th>Responsable</th><th>Telefono</th><th>Cuota</th><th>Estado</th><th>Notas</th><th>Acciones</th></tr></thead>
+              <thead><tr><th>Casa</th><th>Responsable</th><th>Teléfono</th><th>Cuota</th><th>Estado</th><th>Notas</th><th>Acciones</th></tr></thead>
               <tbody>{rows}</tbody>
             </table>
           </div>
@@ -2267,15 +2270,15 @@ def render_property_form(conn, property_id: int | None = None) -> str:
           </div>
           <form class="form-panel" method="post" action="{action}">
             {hidden}
-            <label>Numero de casa <input name="house_number" type="number" min="1" value="{esc(row['house_number'] if row else '')}" required></label>
+            <label>Número de casa <input name="house_number" type="number" min="1" value="{esc(row['house_number'] if row else '')}" required></label>
             <label>Responsable <input name="owner_name" value="{esc(row['owner_name'] if row else '')}" required></label>
-            <label>No. telefono
+            <label>No. teléfono
               <input name="phone_number" type="tel" inputmode="tel" placeholder="5555-5555" value="{esc(row['phone_number'] if row else '')}">
             </label>
             <label>Envio por WhatsApp
               <select name="whatsapp_enabled">{active_options(row['whatsapp_enabled'] if row else 0)}</select>
             </label>
-            <p class="muted">Al activarlo, los recibos de ingreso de esta casa mostraran el boton para preparar el mensaje en WhatsApp. El envio siempre requiere confirmacion manual.</p>
+            <p class="muted">Al activarlo, los recibos de ingreso de esta casa mostrarán el botón para preparar el mensaje en WhatsApp. El envío siempre requiere confirmación manual.</p>
             <label>Cuota mensual
               <input name="monthly_quota" inputmode="decimal" value="{money_input(row['monthly_quota_cents'] if row else 61000)}" required>
             </label>
@@ -2352,7 +2355,7 @@ def render_employees(conn, query) -> str:
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Nombre</th><th>Funcion</th><th>Fecha inicio</th><th>Telefono</th><th>Estado</th><th>Notas</th><th>Actualizado</th><th>Acciones</th></tr></thead>
+              <thead><tr><th>Nombre</th><th>Función</th><th>Fecha inicio</th><th>Teléfono</th><th>Estado</th><th>Notas</th><th>Actualizado</th><th>Acciones</th></tr></thead>
               <tbody>{rows}</tbody>
             </table>
           </div>
@@ -2396,15 +2399,15 @@ def render_employee_form(conn, employee_id: int | None = None) -> str:
           <form class="form-panel" method="post" action="{action}">
             {hidden}
             <label>Nombre <input name="name" value="{esc(row['name'] if row else '')}" required></label>
-            <label>Funcion <input name="role" value="{esc(row['role'] if row else '')}"></label>
+            <label>Función <input name="role" value="{esc(row['role'] if row else '')}"></label>
             <label>Fecha de inicio <input name="start_date" type="date" value="{esc(row['start_date'] if row else '')}"></label>
-            <label>No. telefono
+            <label>No. teléfono
               <input name="phone_number" type="tel" inputmode="tel" placeholder="5555-5555" value="{esc(row_value(row, 'phone_number', '') if row else '')}">
             </label>
             <label>Envio por WhatsApp
               <select name="whatsapp_enabled">{active_options(row_value(row, 'whatsapp_enabled', 0) if row else 0)}</select>
             </label>
-            <p class="muted">Al activarlo, los recibos de pago a este empleado (salario, Aguinaldo, Bono 14, Vacaciones) mostraran el boton para preparar el mensaje en WhatsApp. El envio siempre requiere confirmacion manual.</p>
+            <p class="muted">Al activarlo, los recibos de pago a este empleado (salario, Aguinaldo, Bono 14, Vacaciones) mostrarán el botón para preparar el mensaje en WhatsApp. El envío siempre requiere confirmación manual.</p>
             {active_field}
             <label>Notas <textarea name="notes" rows="4">{esc(row['notes'] if row else '')}</textarea></label>
             <div class="actions">
@@ -2511,7 +2514,7 @@ def render_concepts(conn, query) -> str:
               <a class="button small" href="/concept-rates/edit?id={row['id']}">Editar</a>
               <form method="post" action="/concept-rates/delete">
                 <input type="hidden" name="id" value="{row['id']}">
-                <button class="button small danger" type="submit" onclick="return confirm('Eliminar logicamente esta vigencia?')">Eliminar</button>
+                <button class="button small danger" type="submit" onclick="return confirm('¿Eliminar lógicamente esta vigencia?')">Eliminar</button>
               </form>
             </div>
           </td>
@@ -2902,7 +2905,7 @@ def render_movements(conn, query) -> str:
     ).fetchall()
     rows = "".join(movement_row(row, include_balance=False, detail=True, show_period=True, period_label=receipt_period_label) for row in movements)
     if not rows:
-      rows = '<tr><td colspan="10" class="muted">Aun no hay movimientos registrados.</td></tr>'
+      rows = '<tr><td colspan="10" class="muted">Aún no hay movimientos registrados.</td></tr>'
     year = date.today().year
 
     return page(
@@ -2932,21 +2935,21 @@ def render_movements(conn, query) -> str:
                 </select>
               </label>
             </div>
-            <label>Persona / proveedor externo <input name="counterparty" placeholder="Ej. Empresa electrica"></label>
+            <label>Persona / proveedor externo <input name="counterparty" placeholder="Ej. Empresa eléctrica"></label>
             <label>Monto <input name="amount" inputmode="decimal" placeholder="En blanco usa vigencia fija si existe"></label>
             <div class="two-cols">
-              <label>Periodo mes
+              <label>Período mes
                 {period_selector([])}
               </label>
-              <label>Periodo anio <input name="period_year" type="number" min="2000" max="2100" value="{year}"></label>
+              <label>Período año <input name="period_year" type="number" min="2000" max="2100" value="{year}"></label>
             </div>
             <small class="period-suggestion" role="status"></small>
             <div class="two-cols">
-              <label>Metodo de pago <input name="payment_method" placeholder="Efectivo, transferencia"></label>
+              <label>Método de pago <input name="payment_method" placeholder="Efectivo, transferencia"></label>
               <label>Referencia <input name="reference" placeholder="Factura, boleta, cheque"></label>
             </div>
-            <label>Descripcion <textarea name="description" rows="3" placeholder="Detalle interno para el flujo de caja y la bitacora"></textarea></label>
-            <label>Texto para el recibo (opcional; no aplica a pagos a empleados) <textarea name="receipt_text" rows="2" placeholder="Por concepto de... En blanco usa el texto automatico" title="En pagos a empleados se usa la leyenda configurada en Salario"></textarea></label>
+            <label>Descripción <textarea name="description" rows="3" placeholder="Detalle interno para el flujo de caja y la bitácora"></textarea></label>
+            <label>Texto para el recibo (opcional; no aplica a pagos a empleados) <textarea name="receipt_text" rows="2" placeholder="Por concepto de... En blanco usa el texto automático" title="En pagos a empleados se usa la leyenda configurada en Salario"></textarea></label>
             <label>Comprobante / evidencia (opcional)
               <input type="file" name="attachment" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf">
             </label>
@@ -2958,7 +2961,7 @@ def render_movements(conn, query) -> str:
             <p>Los comprobantes se guardan localmente y se copian automáticamente a {esc(ONEDRIVE_EVIDENCE_DIR)} cuando OneDrive está disponible.</p>
             <p>El tipo del movimiento lo define el concepto seleccionado. Si el concepto requiere recibo, el sistema genera uno automaticamente.</p>
             <p>Los pagos de agua y electricidad quedan en flujo de caja, pero no generan recibo interno por defecto.</p>
-            <p>El campo "Texto para el recibo" reemplaza el "Por concepto de" del recibo. Si se deja vacio se usa el texto automatico (notas de la casa, parqueo, conceptos anuales o la descripcion en egresos).</p>
+            <p>El campo "Texto para el recibo" reemplaza el "Por concepto de" del recibo. Si se deja vacío se usa el texto automático (notas de la casa, parqueo, conceptos anuales o la descripción en egresos).</p>
             <p>Al seleccionar la casa se sugiere el siguiente mes de su cuota. Puede modificarlo. Si el monto se deja vacío, se usa la vigencia activa del concepto y empleado seleccionado.</p>
           </aside>
         </section>
@@ -2978,7 +2981,7 @@ def render_movements(conn, query) -> str:
             <table class="movements-table">
               <thead>
                 <tr>
-                  <th>Fecha</th><th>Período</th><th>Tipo</th><th>Concepto</th><th>Contraparte</th><th>Ingreso</th><th>Egreso</th><th class="col-reference">Referencia</th><th>Recibo</th><th>Acciones</th>
+                  <th>Fecha</th><th>Período</th><th>Tipo</th><th>Concepto</th><th>Contraparte</th><th class="num">Ingreso</th><th class="num">Egreso</th><th class="col-reference">Referencia</th><th>Recibo</th><th>Acciones</th>
                 </tr>
               </thead>
               <tbody>{rows}</tbody>
@@ -3061,17 +3064,17 @@ def render_movement_form(conn, movement_id: int) -> str:
             <label>Persona / proveedor externo <input name="counterparty" value="{esc(movement['counterparty'])}"></label>
             <label>Monto <input name="amount" inputmode="decimal" value="{money_input(movement['amount_cents'])}" required></label>
             <div class="two-cols">
-              <label>Periodo mes
+              <label>Período mes
                 {period_selector(movement_months(conn, movement))}
               </label>
-              <label>Periodo anio <input name="period_year" type="number" min="2000" max="2100" value="{esc(movement['period_year'] or '')}"></label>
+              <label>Período año <input name="period_year" type="number" min="2000" max="2100" value="{esc(movement['period_year'] or '')}"></label>
             </div>
             <div class="two-cols">
-              <label>Metodo de pago <input name="payment_method" value="{esc(movement['payment_method'])}"></label>
+              <label>Método de pago <input name="payment_method" value="{esc(movement['payment_method'])}"></label>
               <label>Referencia <input name="reference" value="{esc(movement['reference'])}"></label>
             </div>
-            <label>Descripcion <textarea name="description" rows="3">{esc(movement['description'])}</textarea></label>
-            <label>Texto para el recibo (opcional; no aplica a pagos a empleados) <textarea name="receipt_text" rows="2" placeholder="Por concepto de... En blanco usa el texto automatico" title="En pagos a empleados se usa la leyenda configurada en Salario">{esc(movement['receipt_text'])}</textarea></label>
+            <label>Descripción <textarea name="description" rows="3">{esc(movement['description'])}</textarea></label>
+            <label>Texto para el recibo (opcional; no aplica a pagos a empleados) <textarea name="receipt_text" rows="2" placeholder="Por concepto de... En blanco usa el texto automático" title="En pagos a empleados se usa la leyenda configurada en Salario">{esc(movement['receipt_text'])}</textarea></label>
             {attachments_note}
             <label>Agregar comprobante / evidencia
               <input type="file" name="attachment" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf">
@@ -3119,13 +3122,13 @@ def render_delete_attachment_confirm(conn, attachment_id: int) -> str:
           {preview}
           <p><strong>{esc(attachment['original_name'])}</strong><br>
           <span class="muted">Subido el {esc(attachment['uploaded_at'])}</span></p>
-          <p class="muted">Esta accion no se puede deshacer: el archivo se borra de esta computadora. Si ya se
+          <p class="muted">Esta acción no se puede deshacer: el archivo se borra de esta computadora. Si ya se
           habia sincronizado con OneDrive, esa copia remota no se elimina automaticamente.</p>
           <div class="actions">
             <form method="post" action="/movements/attachments/delete"
-                  onsubmit="return confirm('Esta es tu ultima confirmacion. ¿Eliminar esta evidencia de forma definitiva?');">
+                  onsubmit="return confirm('Esta es tu última confirmación. ¿Eliminar esta evidencia de forma definitiva?');">
               <input type="hidden" name="id" value="{attachment_id}">
-              <button class="button danger" type="submit">Si, eliminar esta evidencia</button>
+              <button class="button danger" type="submit">Sí, eliminar esta evidencia</button>
             </form>
             <a class="button" href="/movements/edit?id={attachment['movement_id']}">Cancelar</a>
           </div>
@@ -3190,14 +3193,14 @@ def movement_row(row, include_balance: bool, running_balance: int | None = None,
           <td>{direction}</td>
           <td>{esc(row['concept_name'])}</td>
           <td>{esc(counterparty)}</td>
-          <td>{income}</td>
-          <td>{expense}</td>
+          <td class="num">{income}</td>
+          <td class="num">{expense}</td>
           <td class="col-reference">{esc(row['reference'])}</td>
           <td>{receipt}</td>
           <td class="actions-cell">
             <div class="actions">
               <a class="button small" href="/movements/edit?id={row['id']}">Editar</a>
-              <form method="post" action="/movements/delete" onsubmit="return confirm('¿Eliminar este movimiento? El registro quedara en el historial y dejara de afectar los saldos.');">
+              <form method="post" action="/movements/delete" onsubmit="return confirm('¿Eliminar este movimiento? El registro quedará en el historial y dejará de afectar los saldos.');">
                 <input type="hidden" name="id" value="{row['id']}">
                 <button class="button small danger" type="submit">Eliminar</button>
               </form>
@@ -3205,15 +3208,15 @@ def movement_row(row, include_balance: bool, running_balance: int | None = None,
           </td>
         </tr>
         """
-    balance_cell = f"<td>{format_money(running_balance)}</td>" if include_balance else ""
+    balance_cell = f'<td class="num">{format_money(running_balance)}</td>' if include_balance else ""
     return f"""
     <tr>
       <td>{format_date(row['movement_date'])}</td>
       {f'<td>{esc(movement_period_label(row))}</td>' if show_period else ''}
       <td>{direction}</td>
       <td>{esc(row['concept_name'])}</td>
-      <td>{income}</td>
-      <td>{expense}</td>
+      <td class="num">{income}</td>
+      <td class="num">{expense}</td>
       <td class="col-reference">{esc(row['reference'])}</td>
       <td>{receipt}</td>
       {balance_cell}
@@ -3325,17 +3328,17 @@ def render_account_statement(conn, query) -> str:
         <tr class="{'payment-pending' if highlights_pending and not row['payment_reported'] else ''}">
           <td>{esc(row['house_number'])}</td>
           <td>{esc(row['owner_name'])}</td>
-          <td>{format_money(row['initial_balance'])}</td>
-          <td>{format_money(row['income_total'])}</td>
-          <td>{format_money(row['expense_total'])}</td>
-          <td class="{'positive' if row['final_balance'] >= 0 else 'negative'}">{format_money(row['final_balance'])}</td>
+          <td class="num">{format_money(row['initial_balance'])}</td>
+          <td class="num">{format_money(row['income_total'])}</td>
+          <td class="num">{format_money(row['expense_total'])}</td>
+          <td class="num {'positive' if row['final_balance'] >= 0 else 'negative'}">{format_money(row['final_balance'])}</td>
         </tr>
         """
         for row in rows
     )
 
     if not table_rows:
-        table_rows = '<tr><td colspan="6" class="muted">No hay datos para este periodo.</td></tr>'
+        table_rows = '<tr><td colspan="6" class="muted">No hay datos para este período.</td></tr>'
 
     return page(
         "Cuenta corriente",
@@ -3374,10 +3377,10 @@ def render_account_statement(conn, query) -> str:
                 <tr>
                   <th>Casa</th>
                   <th>Propietario</th>
-                  <th>Saldo inicial</th>
-                  <th>Ingresos</th>
-                  <th>Egresos</th>
-                  <th>Saldo final</th>
+                  <th class="num">Saldo inicial</th>
+                  <th class="num">Ingresos</th>
+                  <th class="num">Egresos</th>
+                  <th class="num">Saldo final</th>
                 </tr>
               </thead>
               <tbody>{table_rows}</tbody>
@@ -3802,11 +3805,11 @@ def render_reports(conn, query) -> str:
             property_id,
         )
         detail_rows = "".join(
-            movement_row(row, include_balance=False, detail=True, show_period=True)
+            movement_row(row, include_balance=False, detail=True, show_period=True, period_label=receipt_period_label)
             for row in month_movements
         ) or '<tr><td colspan="10" class="muted">No hay movimientos en este mes.</td></tr>'
         comparison.append({
-            "label": month_start.strftime("%b %Y").replace(".", ""),
+            "label": f"{MONTHS[month_start.month][:3].title()} {month_start.year}",
             "start": month_start.isoformat(),
             "end": month_end.isoformat(),
             "opening": current["opening"],
@@ -3833,8 +3836,8 @@ def render_reports(conn, query) -> str:
             </label>
           </div>
           <div class="table-wrap report-month-table" data-row-count="{item['movement_count']}">
-            <table class="report-payments-table">
-              <thead><tr><th>Fecha</th><th>Mes pagado</th><th>Tipo</th><th>Concepto</th><th>Contraparte</th><th>Ingreso</th><th>Egreso</th><th class="col-reference">Referencia</th><th>Recibo</th><th>Acciones</th></tr></thead>
+            <table class="movements-table report-payments-table">
+              <thead><tr><th>Fecha</th><th>Período</th><th>Tipo</th><th>Concepto</th><th>Contraparte</th><th class="num">Ingreso</th><th class="num">Egreso</th><th class="col-reference">Referencia</th><th>Recibo</th><th>Acciones</th></tr></thead>
               <tbody>{item['details']}</tbody>
             </table>
           </div>
@@ -3964,9 +3967,9 @@ def render_cashflow(conn, query) -> str:
           <td><span class="badge">Saldo</span></td>
           <td>Saldo inicial de ahorros</td>
           <td>Residencial Torremolinos</td>
-          <td>-</td>
-          <td>-</td>
-          <td>{format_money(opening_balance)}</td>
+          <td class="num">-</td>
+          <td class="num">-</td>
+          <td class="num">{format_money(opening_balance)}</td>
           <td>{esc_text(settings['notes'])}</td>
           <td><span class="muted">No aplica</span></td>
         </tr>
@@ -3988,9 +3991,9 @@ def render_cashflow(conn, query) -> str:
           <td><span class="badge {row['direction'].lower()}">{row['direction'].title()}</span></td>
           <td>{esc(row['concept_name'])}</td>
           <td>{esc(counterparty)}</td>
-          <td>{format_money(row['amount_cents']) if row['direction'] == 'INGRESO' else '-'}</td>
-          <td>{format_money(row['amount_cents']) if row['direction'] == 'EGRESO' else '-'}</td>
-          <td>{format_money(running)}</td>
+          <td class="num">{format_money(row['amount_cents']) if row['direction'] == 'INGRESO' else '-'}</td>
+          <td class="num">{format_money(row['amount_cents']) if row['direction'] == 'EGRESO' else '-'}</td>
+          <td class="num">{format_money(running)}</td>
           <td class="col-reference">{esc(row['reference'])}</td>
           <td>{receipt}</td>
         </tr>
@@ -4033,7 +4036,7 @@ def render_cashflow(conn, query) -> str:
             <table class="cashflow-table">
               <thead>
                 <tr>
-                  <th>Fecha</th><th>Tipo</th><th>Concepto</th><th>Contraparte</th><th>Ingreso</th><th>Egreso</th><th>Saldo acumulado</th><th class="col-reference">Referencia</th><th>Recibo</th>
+                  <th>Fecha</th><th>Tipo</th><th>Concepto</th><th>Contraparte</th><th class="num">Ingreso</th><th class="num">Egreso</th><th class="num">Saldo acumulado</th><th class="col-reference">Referencia</th><th>Recibo</th>
                 </tr>
               </thead>
               <tbody>{table_rows}</tbody>
@@ -4203,7 +4206,7 @@ def render_payroll_settings(conn, query) -> str:
             <label>Sueldo base mensual
               <input name="base_salary" inputmode="decimal" value="{money_input(settings['base_salary_cents'])}" required>
             </label>
-            <label>Bonificacion incentivo de ley (mensual)
+            <label>Bonificación incentivo de ley (mensual)
               <input name="legal_bonus" inputmode="decimal" value="{money_input(settings['legal_bonus_cents'])}" required>
             </label>
             <div class="two-cols">
@@ -4285,13 +4288,13 @@ def render_receipts(conn, query) -> str:
           <td>{esc(row['concept_name'])}</td>
           <td>{esc(row['payer_name'])}</td>
           <td>{esc(row['receiver_name'])}</td>
-          <td>{format_money(row['amount_cents'])}</td>
+          <td class="num">{format_money(row['amount_cents'])}</td>
         </tr>
         """
         for row in rows
     )
     if not table_rows:
-        table_rows = '<tr><td colspan="8" class="muted">Aun no hay recibos generados.</td></tr>'
+        table_rows = '<tr><td colspan="8" class="muted">Aún no hay recibos generados.</td></tr>'
     return page(
         "Recibos",
         f"""
@@ -4308,7 +4311,7 @@ def render_receipts(conn, query) -> str:
           </form>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>No.</th><th>Fecha</th><th>Periodo</th><th>Tipo</th><th>Concepto</th><th>Recibi de</th><th>Recibido por</th><th>Monto</th></tr></thead>
+              <thead><tr><th>No.</th><th>Fecha</th><th>Período</th><th>Tipo</th><th>Concepto</th><th>Recibí de</th><th>Recibido por</th><th class="num">Monto</th></tr></thead>
               <tbody>{table_rows}</tbody>
             </table>
           </div>
@@ -4353,7 +4356,7 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
         body, _ = error_page("Recibo no encontrado.", 404)
         return body
     title = "Recibo de ingreso" if receipt["direction"] == "INGRESO" else "Comprobante de egreso"
-    counterpart_label = "Recibi de" if receipt["direction"] == "INGRESO" else "Pagado a"
+    counterpart_label = "Recibí de" if receipt["direction"] == "INGRESO" else "Pagado a"
     counterpart_value = receipt["payer_name"] if receipt["direction"] == "INGRESO" else receipt["receiver_name"]
     receipt_month = receipt["receipt_month"] or receipt["period_month"] or int(receipt["issued_date"][5:7])
     receipt_year = receipt["period_year"] or int(receipt["issued_date"][:4])
@@ -4392,10 +4395,10 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
       <form method="post" action="/receipt/refresh"
             onsubmit="return confirm('Esto reemplaza el nombre, concepto y monto en letras de este recibo con los datos actuales del sistema. El período y el monto en numeros no cambian. ¿Continuar?');">
         <input type="hidden" name="receipt_id" value="{receipt_id}">
-        <button class="button" type="submit">Actualizar datos con la informacion actual</button>
+        <button class="button" type="submit">Actualizar datos con la información actual</button>
       </form>
     </div>
-    {'<div class="notice">Datos del recibo actualizados con la informacion actual.</div>' if refreshed else ''}
+    {'<div class="notice">Datos del recibo actualizados con la información actual.</div>' if refreshed else ''}
     <form class="receipt-preview-controls" method="post" action="/receipt/update">
       <input type="hidden" name="receipt_id" value="{receipt_id}">
       <label>Mes aplicado al recibo
@@ -4429,7 +4432,7 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
         <p><span>{counterpart_label}:</span> {esc(counterpart_value)}</p>
         <p><span>La cantidad de:</span> {esc(receipt['amount_words'])}</p>
         <p><span>Por concepto de:</span> {esc_text(concept_text)}</p>
-        <p><span>Periodo:</span> {esc(period)}</p>
+        <p><span>Período:</span> {esc(period)}</p>
         <p><span>Referencia:</span> {esc(receipt['reference'] or 'No aplica')}</p>
       </section>
 
@@ -4597,7 +4600,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
                     refreshed = query.get("refreshed", [""])[0] == "1"
                     self.send_html(render_receipt(conn, receipt_id, refreshed))
                 else:
-                    body, status = error_page("Pagina no encontrada.", 404)
+                    body, status = error_page("Página no encontrada.", 404)
                     self.send_html(body, status)
         except Exception as exc:
             body, status = error_page(str(exc), 500)
@@ -4732,7 +4735,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
         phone, enabled = receipt_whatsapp_contact(receipt)
         if not enabled or not phone:
             owner = "esta propiedad" if receipt["direction"] == "INGRESO" else "este empleado"
-            raise ValueError(f"WhatsApp esta inactivo o sin telefono para {owner}.")
+            raise ValueError(f"WhatsApp está inactivo o sin teléfono para {owner}.")
         url = whatsapp_url(phone, receipt_whatsapp_message(receipt))
         open_url_for_whatsapp(url)
 
@@ -4803,7 +4806,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
         phone_number = normalize_phone_number(data.get("phone_number", ""))
         whatsapp_enabled = parse_int(data.get("whatsapp_enabled")) or 0
         if whatsapp_enabled and not phone_number:
-            raise ValueError("Debe registrar un numero de telefono para activar WhatsApp.")
+            raise ValueError("Debe registrar un número de teléfono para activar WhatsApp.")
         conn.execute(
             """
             INSERT INTO properties (
@@ -4829,7 +4832,7 @@ class TorremolinosHandler(BaseHTTPRequestHandler):
         phone_number = normalize_phone_number(data.get("phone_number", ""))
         whatsapp_enabled = parse_int(data.get("whatsapp_enabled")) or 0
         if whatsapp_enabled and not phone_number:
-            raise ValueError("Debe registrar un numero de telefono para activar WhatsApp.")
+            raise ValueError("Debe registrar un número de teléfono para activar WhatsApp.")
         conn.execute(
             """
             UPDATE properties
