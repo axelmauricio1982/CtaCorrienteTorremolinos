@@ -185,6 +185,91 @@ RETURN_TO_LIST_SCRIPT = """
 """
 
 
+CONFIRM_SCRIPT = """
+<script>
+/*
+  Estándar de mensajes del sistema
+  - Notificación (toast): window.showToast(tipo, mensaje, titulo) o un elemento con data-toast="success|warning|error|info".
+  - Confirmación (modal): agregar al <form> o al botón de envío:
+      data-confirm="Mensaje"  data-confirm-title="Título"  data-confirm-ok="Texto del botón"
+      data-confirm-tone="danger|warning|info"
+    Desde JavaScript: window.confirmDialog({title, message, okText, cancelText, tone}) devuelve una promesa true/false.
+*/
+(function () {
+  var ICONS = {
+    danger: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
+    warning: '<path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'
+  };
+  var TITLES = {danger: 'Confirmar eliminación', warning: 'Confirmar acción', info: 'Confirmar'};
+  var dialog = null;
+  function build() {
+    dialog = document.createElement('dialog');
+    dialog.className = 'confirm-dialog';
+    dialog.setAttribute('aria-labelledby', 'confirm-dialog-title');
+    dialog.setAttribute('aria-describedby', 'confirm-dialog-text');
+    dialog.innerHTML = '<form method="dialog" class="confirm-box">' +
+      '<span class="confirm-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"></svg></span>' +
+      '<div class="confirm-content"><h3 id="confirm-dialog-title"></h3><p id="confirm-dialog-text"></p></div>' +
+      '<div class="confirm-actions"><button type="submit" value="cancel" class="button confirm-cancel"></button>' +
+      '<button type="submit" value="ok" class="button confirm-ok"></button></div></form>';
+    document.body.appendChild(dialog);
+    dialog.addEventListener('click', function (event) { if (event.target === dialog) dialog.close('cancel'); });
+    return dialog;
+  }
+  function confirmDialog(options) {
+    options = options || {};
+    var tone = ICONS[options.tone] ? options.tone : 'warning';
+    if (!window.HTMLDialogElement) return Promise.resolve(window.confirm(options.message || ''));
+    var d = dialog || build();
+    d.className = 'confirm-dialog confirm-' + tone;
+    d.querySelector('svg').innerHTML = ICONS[tone];
+    d.querySelector('h3').textContent = options.title || TITLES[tone];
+    d.querySelector('#confirm-dialog-text').textContent = options.message || '¿Desea continuar?';
+    d.querySelector('.confirm-cancel').textContent = options.cancelText || 'Cancelar';
+    var ok = d.querySelector('.confirm-ok');
+    ok.textContent = options.okText || 'Aceptar';
+    ok.className = 'button confirm-ok ' + (tone === 'danger' ? 'danger-solid' : 'primary');
+    d.returnValue = 'cancel';
+    return new Promise(function (resolve) {
+      d.addEventListener('close', function handler() {
+        d.removeEventListener('close', handler);
+        resolve(d.returnValue === 'ok');
+      });
+      d.showModal();
+      d.querySelector(tone === 'danger' ? '.confirm-cancel' : '.confirm-ok').focus();
+    });
+  }
+  window.confirmDialog = confirmDialog;
+  function resubmit(form, submitter) {
+    if (form.requestSubmit) form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+    else form.submit();
+  }
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.method === 'dialog') return;
+    var submitter = event.submitter;
+    var source = submitter && submitter.hasAttribute('data-confirm') ? submitter : (form.hasAttribute('data-confirm') ? form : null);
+    if (!source) return;
+    if (form.dataset.confirmed === '1') { delete form.dataset.confirmed; return; }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    confirmDialog({
+      title: source.getAttribute('data-confirm-title'),
+      message: source.getAttribute('data-confirm'),
+      okText: source.getAttribute('data-confirm-ok'),
+      tone: source.getAttribute('data-confirm-tone')
+    }).then(function (accepted) {
+      if (!accepted) return;
+      form.dataset.confirmed = '1';
+      resubmit(form, submitter);
+    });
+  }, true);
+})();
+</script>
+"""
+
+
 TOAST_SCRIPT = """
 <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="false"></div>
 <script>
@@ -1297,6 +1382,7 @@ def page(title: str, body: str, active: str = "/") -> str:
   {TABLE_SORT_SCRIPT}
   {RETURN_TO_LIST_SCRIPT}
   {TOAST_SCRIPT}
+  {CONFIRM_SCRIPT}
 </body>
 </html>"""
 
@@ -2352,12 +2438,12 @@ def render_dashboard(conn, query) -> str:
             <span title="{cloud_pending} evidencia(s) pendiente(s) de copiar a OneDrive; no afecta el respaldo en GitHub">OneDrive: <b>{cloud_label}</b>{f' · {cloud_pending} pendiente(s)' if cloud_pending else ''}</span>
           </div>
           <div class="toolbar sync-actions">
-              <form method="post" action="/sync" onsubmit="return confirm('¿Restaurar la base de datos y sincronizar las evidencias desde GitHub? El código fuente no cambiará.');"><input type="hidden" name="action" value="pull"><button class="button" type="submit">Restaurar datos (Pull)</button></form>
-              <form method="post" action="/sync" onsubmit="return confirm('Se respaldarán solamente la base de datos y las evidencias. También se reintentará copiar a OneDrive cualquier evidencia pendiente. ¿Continuar?');"><input type="hidden" name="action" value="push"><button class="button primary" type="submit">Respaldar datos (Push)</button></form>
+              <form method="post" action="/sync" data-confirm="Se reemplazará la base de datos local por la copia respaldada en GitHub y se sincronizarán las evidencias. El código fuente no cambiará." data-confirm-title="¿Restaurar datos (Pull)?" data-confirm-ok="Restaurar datos" data-confirm-tone="warning"><input type="hidden" name="action" value="pull"><button class="button" type="submit">Restaurar datos (Pull)</button></form>
+              <form method="post" action="/sync" data-confirm="Se respaldarán solamente la base de datos y las evidencias. También se reintentará copiar a OneDrive cualquier evidencia pendiente." data-confirm-title="¿Respaldar datos (Push)?" data-confirm-ok="Respaldar datos" data-confirm-tone="info"><input type="hidden" name="action" value="push"><button class="button primary" type="submit">Respaldar datos (Push)</button></form>
           </div>
           <div class="sync-footer">
             <span class="muted">Respaldar (Push) guarda la base y las evidencias en GitHub; Restaurar (Pull) las recupera sin modificar el código fuente. Al terminar la jornada, respalda y apaga el servidor.</span>
-            <form method="post" action="/shutdown" onsubmit="return confirm('Se hará un respaldo de datos (Push) y, si se completa, se apagará el servidor. ¿Continuar?');"><button class="button small danger" type="submit">Apagar servidor</button></form>
+            <form method="post" action="/shutdown" data-confirm="Se hará un respaldo de datos (Push) y, si se completa, se apagará el servidor. Deberá abrir la aplicación de nuevo para seguir trabajando." data-confirm-title="¿Apagar el servidor?" data-confirm-ok="Respaldar y apagar" data-confirm-tone="warning"><button class="button small danger" type="submit">Apagar servidor</button></form>
           </div>
         </section>
         """,
@@ -2397,7 +2483,7 @@ def render_properties(conn, query) -> str:
               <a class="button small" href="/properties/edit?id={row['id']}">Editar</a>
               <form method="post" action="/properties/delete">
                 <input type="hidden" name="id" value="{row['id']}">
-                <button class="button small danger" type="submit" onclick="return confirm('¿Eliminar lógicamente esta propiedad?')">Eliminar</button>
+                <button class="button small danger" type="submit" data-confirm="La propiedad dejará de aparecer en las listas. Su historial y movimientos se conservan en la bitácora." data-confirm-title="¿Eliminar esta propiedad?" data-confirm-ok="Eliminar" data-confirm-tone="danger">Eliminar</button>
               </form>
             </div>
           </td>
@@ -2525,7 +2611,7 @@ def render_employees(conn, query) -> str:
               <a class="button small" href="/employees/edit?id={row['id']}">Editar</a>
               <form method="post" action="/employees/delete">
                 <input type="hidden" name="id" value="{row['id']}">
-                <button class="button small danger" type="submit" onclick="return confirm('Eliminar logicamente este empleado?')">Eliminar</button>
+                <button class="button small danger" type="submit" data-confirm="El empleado dejará de aparecer en las listas. Su historial y pagos se conservan en la bitácora." data-confirm-title="¿Eliminar este empleado?" data-confirm-ok="Eliminar" data-confirm-tone="danger">Eliminar</button>
               </form>
             </div>
           </td>
@@ -2680,7 +2766,7 @@ def render_concepts(conn, query) -> str:
               <a class="button small" href="/concepts/edit?id={row['id']}">Editar</a>
               <form method="post" action="/concepts/delete">
                 <input type="hidden" name="id" value="{row['id']}">
-                <button class="button small danger" type="submit" onclick="return confirm('Eliminar logicamente este concepto?')">Eliminar</button>
+                <button class="button small danger" type="submit" data-confirm="El concepto dejará de aparecer al registrar movimientos. Los movimientos existentes no cambian." data-confirm-title="¿Eliminar este concepto?" data-confirm-ok="Eliminar" data-confirm-tone="danger">Eliminar</button>
               </form>
             </div>
           </td>
@@ -2705,7 +2791,7 @@ def render_concepts(conn, query) -> str:
               <a class="button small" href="/concept-rates/edit?id={row['id']}">Editar</a>
               <form method="post" action="/concept-rates/delete">
                 <input type="hidden" name="id" value="{row['id']}">
-                <button class="button small danger" type="submit" onclick="return confirm('¿Eliminar lógicamente esta vigencia?')">Eliminar</button>
+                <button class="button small danger" type="submit" data-confirm="La vigencia dejará de usarse para calcular montos nuevos. Los movimientos existentes no cambian." data-confirm-title="¿Eliminar esta vigencia?" data-confirm-ok="Eliminar" data-confirm-tone="danger">Eliminar</button>
               </form>
             </div>
           </td>
@@ -3032,11 +3118,26 @@ def duplicate_warning_script(conn, form_action: str, exclude_movement_id=None) -
           flag.name = 'confirm_duplicate';
           form.appendChild(flag);
         }
+        if (form.dataset.duplicateConfirmed === '1') {
+          delete form.dataset.duplicateConfirmed;
+          flag.value = '1';
+          return;
+        }
         flag.value = '';
         if (!found.length) return;
         const houseLabel = form.elements.property_id.selectedOptions[0].text;
-        const ok = window.confirm('Aviso de cuota duplicada\\n\\n' + houseLabel + ' ya tiene registrado este concepto para: ' + found.join(', ') + '.\\n\\n¿Desea registrarlo de todas formas?');
-        if (ok) { flag.value = '1'; } else { event.preventDefault(); }
+        const message = houseLabel + ' ya tiene registrado este concepto para: ' + found.join(', ') + '. ¿Desea registrarlo de todas formas?';
+        if (!window.confirmDialog) {
+          if (window.confirm('Aviso de cuota duplicada\\n\\n' + message)) { flag.value = '1'; } else { event.preventDefault(); }
+          return;
+        }
+        event.preventDefault();
+        const submitter = event.submitter;
+        window.confirmDialog({title: 'Aviso de cuota duplicada', message: message, okText: 'Registrar de todas formas', tone: 'warning'}).then(function (accepted) {
+          if (!accepted) return;
+          form.dataset.duplicateConfirmed = '1';
+          if (form.requestSubmit) form.requestSubmit(submitter || undefined); else { flag.value = '1'; form.submit(); }
+        });
       });
     });
     </script>'''.replace('FORM_ACTION', form_action).replace('PAID', payload)
@@ -3390,7 +3491,7 @@ def render_delete_attachment_confirm(conn, attachment_id: int) -> str:
           habia sincronizado con OneDrive, esa copia remota no se elimina automaticamente.</p>
           <div class="actions">
             <form method="post" action="/movements/attachments/delete"
-                  onsubmit="return confirm('Esta es tu última confirmación. ¿Eliminar esta evidencia de forma definitiva?');">
+                  data-confirm="El archivo se borrará de esta computadora y no se puede deshacer." data-confirm-title="¿Eliminar la evidencia definitivamente?" data-confirm-ok="Eliminar definitivamente" data-confirm-tone="danger">
               <input type="hidden" name="id" value="{attachment_id}">
               <button class="button danger" type="submit">Sí, eliminar esta evidencia</button>
             </form>
@@ -3464,7 +3565,7 @@ def movement_row(row, include_balance: bool, running_balance: int | None = None,
           <td class="actions-cell">
             <div class="actions">
               <a class="button small" href="/movements/edit?id={row['id']}">Editar</a>
-              <form method="post" action="/movements/delete" onsubmit="return confirm('¿Eliminar este movimiento? El registro quedará en el historial y dejará de afectar los saldos.');">
+              <form method="post" action="/movements/delete" data-confirm="El registro quedará en el historial y dejará de afectar los saldos." data-confirm-title="¿Eliminar este movimiento?" data-confirm-ok="Eliminar movimiento" data-confirm-tone="danger">
                 <input type="hidden" name="id" value="{row['id']}">
                 <button class="button small danger" type="submit">Eliminar</button>
               </form>
@@ -4684,7 +4785,7 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
           <span class="muted">Para varios meses, edite el movimiento. Cambiar aquí el mes también corrige su período registrado.</span>
         </form>
         <form class="receipt-refresh" method="post" action="/receipt/refresh"
-              onsubmit="return confirm('Esto reemplaza el nombre, concepto y monto en letras de este recibo con los datos actuales del sistema. El período y el monto en números no cambian. ¿Continuar?');">
+              data-confirm="Se reemplazarán el nombre, el concepto y el monto en letras de este recibo con los datos actuales del sistema. El período y el monto en números no cambian." data-confirm-title="¿Actualizar los datos del recibo?" data-confirm-ok="Actualizar recibo" data-confirm-tone="warning">
           <input type="hidden" name="receipt_id" value="{receipt_id}">
           <button class="button" type="submit">Actualizar datos con la información actual</button>
           <span class="muted">Reemplaza nombre, concepto y monto en letras con los datos actuales del sistema.</span>
@@ -4769,6 +4870,7 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
     }}
   </script>
   {TOAST_SCRIPT}
+  {CONFIRM_SCRIPT}
 </body>
 </html>"""
 

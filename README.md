@@ -336,6 +336,36 @@ En Reportes, «Egresos por mes» (`/expense-matrix`) agrupa por mes los salarios
 empleado, según el mes trabajado), las prestaciones y los servicios y pagos varios
 (según la fecha de pago), y los compara con los ingresos del mes. Se descarga en Excel y PDF.
 
+## Estándar de mensajes de la interfaz
+
+Todos los avisos del sistema siguen un semáforo de colores:
+
+| Tipo | Color | Uso |
+|---|---|---|
+| `success` | Verde | Operación guardada, sincronización completada |
+| `warning` | Ámbar | Datos faltantes, pendientes, acciones que reemplazan información |
+| `error` / `danger` | Rojo | Errores y eliminaciones |
+| `info` | Azul | Información general |
+
+**Notificaciones emergentes (toasts).** Aparecen arriba a la derecha y se cierran solas, excepto las de error.
+
+- Desde el servidor: un elemento con `data-toast="success|warning|error|info"`, y opcionalmente `data-toast-title` y `data-toast-only` para no mostrarlo también dentro de la página.
+- Desde JavaScript: `window.showToast(tipo, mensaje, titulo)`.
+
+**Confirmaciones (diálogo modal).** No se usa `confirm()` del navegador. Al `<form>` o a su botón de envío se le agrega:
+
+```html
+<form method="post" action="/ruta"
+      data-confirm="Explicación de lo que pasará"
+      data-confirm-title="¿Título en forma de pregunta?"
+      data-confirm-ok="Verbo de la acción"
+      data-confirm-tone="danger|warning|info">
+```
+
+- Desde JavaScript: `await window.confirmDialog({title, message, okText, tone})` devuelve `true` o `false`.
+- Para eliminar, use `danger`: el foco inicia en «Cancelar» y el botón de acción es rojo.
+- El texto del botón dice la acción («Eliminar», «Respaldar datos»), no «Aceptar».
+
 ## Documentación de referencia
 
 - [`docs/referencia/Calculo Torremolinos.xlsx`](docs/referencia/Calculo%20Torremolinos.xlsx):

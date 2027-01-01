@@ -2156,6 +2156,102 @@ label.matrix-toggle input {
   font-weight: 600;
 }
 
+/* ---- Diálogo de confirmación (estándar) ---- */
+.confirm-dialog {
+  --confirm-color: var(--warning);
+  --confirm-bg: var(--warning-bg);
+  width: min(460px, calc(100vw - 32px));
+  padding: 0;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--confirm-color);
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 24px 60px rgba(39, 66, 112, 0.25);
+}
+
+.confirm-dialog[open] {
+  animation: confirm-in 0.18s ease-out;
+}
+
+.confirm-dialog::backdrop {
+  background: rgba(36, 56, 92, 0.38);
+  backdrop-filter: blur(2px);
+}
+
+.confirm-danger { --confirm-color: var(--danger); --confirm-bg: var(--danger-bg); }
+.confirm-warning { --confirm-color: #c48a16; --confirm-bg: var(--warning-bg); }
+.confirm-info { --confirm-color: var(--info); --confirm-bg: var(--info-bg); }
+
+.confirm-box {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 14px 16px;
+  margin: 0;
+  padding: 22px 22px 18px;
+}
+
+.confirm-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--confirm-color);
+  background: var(--confirm-bg);
+}
+
+.confirm-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.confirm-content h3 {
+  margin: 2px 0 6px;
+  font-size: 17px;
+}
+
+.confirm-content p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.confirm-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.button.danger-solid,
+button.danger-solid {
+  color: #ffffff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.button.danger-solid:hover,
+button.danger-solid:hover {
+  background: #952b21;
+}
+
+@keyframes confirm-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm-dialog[open] { animation: none; }
+}
+
+@media (max-width: 520px) {
+  .confirm-actions { flex-direction: column-reverse; }
+  .confirm-actions .button { width: 100%; }
+}
+
 /* El recibo conserva sus colores de emisión (no sigue la paleta general) */
 .receipt {
   --primary: #1f5fc4;
