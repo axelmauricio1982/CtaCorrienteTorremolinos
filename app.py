@@ -1080,24 +1080,87 @@ def words_under_1000(number: int) -> str:
     return f"{prefix} {words_under_1000(rest)}"
 
 
-def page(title: str, body: str, active: str = "/") -> str:
-    nav_items = [
-        ("/", "Inicio"),
-        ("/properties", "Propiedades"),
-        ("/employees", "Empleados"),
-        ("/concepts", "Conceptos"),
-        ("/movements", "Movimientos"),
-        ("/accounts", "Cuenta corriente"),
-        ("/reports", "Reportes"),
-        ("/cash-settings", "Saldo inicial"),
-        ("/payroll-settings", "Salario"),
-        ("/cashflow", "Flujo de caja"),
-        ("/receipts", "Recibos"),
-    ]
-    nav = "".join(
-        f'<a class="{"active" if href == active else ""}" href="{href}">{label}</a>'
-        for href, label in nav_items
+NAV_ICONS = {
+    "home": '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
+    "list": '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
+    "receipt": '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+    "chart": '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    "grid": '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+    "bars": '<path d="M3 20h18"/><rect x="5" y="11" width="3" height="6"/><rect x="11" y="7" width="3" height="10"/><rect x="17" y="13" width="3" height="4"/>',
+    "wallet": '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/>',
+    "flow": '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+    "house": '<path d="M4 21V9l8-5 8 5v12"/><path d="M10 21v-6h4v6"/>',
+    "users": '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14c3 0 5 2 5 5"/>',
+    "tag": '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+    "coins": '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>',
+    "briefcase": '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V4h6v3M3 13h18"/>',
+    "cloud": '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.6 1.5A3.5 3.5 0 0 0 7 18z"/>',
+    "menu": '<path d="M4 6h16M4 12h16M4 18h16"/>',
+}
+
+NAV_GROUPS = [
+    (None, [("/", "Inicio", "home")]),
+    ("Operación", [("/movements", "Movimientos", "list"), ("/receipts", "Recibos", "receipt")]),
+    ("Reportes", [
+        ("/reports", "Reportes financieros", "chart"),
+        ("/payment-status", "Matriz de cuotas", "grid"),
+        ("/expense-matrix", "Egresos por mes", "bars"),
+        ("/accounts", "Cuenta corriente", "wallet"),
+        ("/cashflow", "Flujo de caja", "flow"),
+    ]),
+    ("Configuración", [
+        ("/properties", "Propiedades", "house"),
+        ("/employees", "Empleados", "users"),
+        ("/concepts", "Conceptos", "tag"),
+        ("/payroll-settings", "Salario", "briefcase"),
+        ("/cash-settings", "Saldo inicial", "coins"),
+        ("/onedrive", "OneDrive", "cloud"),
+    ]),
+]
+
+SIDEBAR_SCRIPT = """
+<script>
+(function () {
+  var root = document.documentElement;
+  var toggle = document.querySelector('.sidebar-toggle');
+  if (!toggle) return;
+  function sync() {
+    var collapsed = root.classList.contains('nav-collapsed');
+    toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    toggle.setAttribute('title', collapsed ? 'Mostrar menú' : 'Ocultar menú');
+  }
+  toggle.addEventListener('click', function () {
+    root.classList.toggle('nav-collapsed');
+    try { localStorage.setItem('navCollapsed', root.classList.contains('nav-collapsed') ? '1' : '0'); } catch (e) {}
+    sync();
+  });
+  sync();
+})();
+</script>
+"""
+
+
+def nav_icon(name: str) -> str:
+    return (
+        '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+        f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{NAV_ICONS[name]}</svg>'
     )
+
+
+def sidebar_nav(active: str) -> str:
+    groups = []
+    for title, items in NAV_GROUPS:
+        links = "".join(
+            f'<a class="{"active" if href == active else ""}" href="{href}" title="{label}">'
+            f'{nav_icon(icon)}<span class="nav-label">{label}</span></a>'
+            for href, label, icon in items
+        )
+        heading = f'<p class="nav-group-title">{title}</p>' if title else ""
+        groups.append(f'<div class="nav-group">{heading}{links}</div>')
+    return "".join(groups)
+
+
+def page(title: str, body: str, active: str = "/") -> str:
     return f"""<!doctype html>
 <html lang="es">
 <head>
@@ -1105,16 +1168,23 @@ def page(title: str, body: str, active: str = "/") -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{esc(title)} - {APP_NAME}</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <script>try {{ if (localStorage.getItem('navCollapsed') === '1') document.documentElement.classList.add('nav-collapsed'); }} catch (e) {{}}</script>
 </head>
-<body>
-  <header class="topbar">
-    <div>
-      <p class="eyebrow">Administración</p>
-      <h1>{APP_NAME}</h1>
+<body class="app-layout">
+  <aside class="sidebar" aria-label="Menú principal">
+    <div class="sidebar-brand">
+      <button class="sidebar-toggle" type="button" aria-label="Mostrar u ocultar menú" aria-expanded="true">{nav_icon("menu")}</button>
+      <div class="brand-text">
+        <p class="eyebrow">Administración</p>
+        <h1>{APP_NAME}</h1>
+      </div>
     </div>
-    <nav>{nav}</nav>
-  </header>
-  <main class="shell">{body}</main>
+    <nav class="sidebar-nav">{sidebar_nav(active)}</nav>
+  </aside>
+  <div class="app-main">
+    <main class="shell">{body}</main>
+  </div>
+  {SIDEBAR_SCRIPT}
   {TABLE_SORT_SCRIPT}
   {RETURN_TO_LIST_SCRIPT}
 </body>
@@ -2080,19 +2150,36 @@ def render_dashboard(conn, query) -> str:
     if not selected_chart_months:
       selected_chart_months = [add_months(today.replace(day=1), offset).strftime("%Y-%m") for offset in range(-5, 1)]
     chart = dashboard_chart(conn, selected_chart_months)
+    try:
+        quota_matrix = payment_matrix_from_query(conn, {})
+        house_rows = quota_matrix["house_rows"]
+        pending_houses = sum(1 for row in house_rows if row["pending"])
+        pending_card = (
+            f'<strong class="{"negative" if pending_houses else "positive"}">{pending_houses} de {len(house_rows)}</strong>'
+            f'<small>Al {format_date(quota_matrix["cutoff"])} · <a href="/payment-status">Ver matriz de cuotas</a></small>'
+        )
+    except Exception:
+        pending_card = '<strong>—</strong><small><a href="/payment-status">Ver matriz de cuotas</a></small>'
+    month_title = f"{MONTHS[today.month].title()} {today.year}"
+    cloud_label = 'Conectado por API' if cloud.get('connected') else ('Carpeta local disponible' if ONEDRIVE_LOCAL_FOLDER.is_dir() else 'No conectado')
 
     return page(
         "Inicio",
         f"""
         {notice(query)}
-        <section class="summary-grid">
-          <article class="metric">
+        <section class="dashboard-head">
+          <div>
+            <p class="eyebrow">Resumen</p>
+            <h2>{month_title}</h2>
+          </div>
+          <a class="button primary" href="/movements">+ Registrar movimiento</a>
+        </section>
+
+        <section class="summary-grid dashboard-kpis">
+          <article class="metric metric-hero">
             <span>Saldo actual</span>
             <strong class="{"positive" if balance >= 0 else "negative"}">{format_money(balance)}</strong>
-          </article>
-          <article class="metric">
-            <span>Ahorro inicial</span>
-            <strong>{format_money(settings['opening_balance_cents'])}</strong>
+            <small>Disponible en caja</small>
           </article>
           <article class="metric">
             <span>Ingresos del mes</span>
@@ -2103,36 +2190,9 @@ def render_dashboard(conn, query) -> str:
             <strong class="negative">{format_money(expense_month)}</strong>
           </article>
           <article class="metric">
-            <span>Propiedades / empleados</span>
-            <strong>{props} / {employees}</strong>
+            <span>Casas con cuota pendiente</span>
+            {pending_card}
           </article>
-        </section>
-
-        <section class="toolbar">
-          <a class="button primary" href="/movements">Registrar movimiento</a>
-          <a class="button" href="/cashflow">Ver flujo de caja</a>
-          <a class="button" href="/cash-settings">Configurar saldo inicial</a>
-          <a class="button" href="/concepts">Administrar vigencias</a>
-          <a class="button" href="/onedrive">Configurar OneDrive</a>
-        </section>
-
-        <section class="panel sync-panel">
-          <div class="section-head">
-            <div><h2>Sincronización de datos</h2><p class="muted">Respaldar (Push) guarda la base y las evidencias en GitHub. Restaurar (Pull) recupera la base y descarga las evidencias sin modificar el código fuente.</p></div>
-            <div class="toolbar sync-actions">
-              <form method="post" action="/sync" onsubmit="return confirm('¿Restaurar la base de datos y sincronizar las evidencias desde GitHub? El código fuente no cambiará.');"><input type="hidden" name="action" value="pull"><button class="button" type="submit">Restaurar datos (Pull)</button></form>
-              <form method="post" action="/sync" onsubmit="return confirm('Se respaldarán solamente la base de datos y las evidencias. También se reintentará copiar a OneDrive cualquier evidencia pendiente. ¿Continuar?');"><input type="hidden" name="action" value="push"><button class="button primary" type="submit">Respaldar datos (Push)</button></form>
-            </div>
-          </div>
-          <div class="sync-history">
-            <div><span>Último respaldo (Push)</span><strong>{esc(synchronization['push'])}</strong>{f'<small>Commit {esc(synchronization["push_commit"])}</small>' if synchronization['push_commit'] else ''}</div>
-            <div><span>Última restauración (Pull)</span><strong>{esc(synchronization['pull'])}</strong></div>
-            <div><span>OneDrive</span><strong>{'Conectado por API' if cloud.get('connected') else ('Carpeta local disponible' if ONEDRIVE_LOCAL_FOLDER.is_dir() else 'No conectado')}</strong><small>{cloud_pending} evidencia(s) pendiente(s) de copiar a OneDrive; no afecta el respaldo en GitHub</small></div>
-          </div>
-          <div class="sync-footer">
-            <span class="muted">Al terminar la jornada: respalda los datos y apaga el servidor.</span>
-            <form method="post" action="/shutdown" onsubmit="return confirm('Se hará un respaldo de datos (Push) y, si se completa, se apagará el servidor. ¿Continuar?');"><button class="button small danger" type="submit">Apagar servidor</button></form>
-          </div>
         </section>
 
         <section class="panel">
@@ -2168,6 +2228,23 @@ def render_dashboard(conn, query) -> str:
             <button class="button primary" type="submit">Actualizar gráfica</button>
           </form>
           {chart}
+        </section>
+
+        <section class="panel sync-panel sync-compact">
+          <div class="sync-compact-status">
+            <strong>Sincronización de datos</strong>
+            <span>Último respaldo (Push): <b>{esc(synchronization['push'])}</b>{f' · commit {esc(synchronization["push_commit"])}' if synchronization['push_commit'] else ''}</span>
+            <span>Última restauración (Pull): <b>{esc(synchronization['pull'])}</b></span>
+            <span title="{cloud_pending} evidencia(s) pendiente(s) de copiar a OneDrive; no afecta el respaldo en GitHub">OneDrive: <b>{cloud_label}</b>{f' · {cloud_pending} pendiente(s)' if cloud_pending else ''}</span>
+          </div>
+          <div class="toolbar sync-actions">
+              <form method="post" action="/sync" onsubmit="return confirm('¿Restaurar la base de datos y sincronizar las evidencias desde GitHub? El código fuente no cambiará.');"><input type="hidden" name="action" value="pull"><button class="button" type="submit">Restaurar datos (Pull)</button></form>
+              <form method="post" action="/sync" onsubmit="return confirm('Se respaldarán solamente la base de datos y las evidencias. También se reintentará copiar a OneDrive cualquier evidencia pendiente. ¿Continuar?');"><input type="hidden" name="action" value="push"><button class="button primary" type="submit">Respaldar datos (Push)</button></form>
+          </div>
+          <div class="sync-footer">
+            <span class="muted">Respaldar (Push) guarda la base y las evidencias en GitHub; Restaurar (Pull) las recupera sin modificar el código fuente. Al terminar la jornada, respalda y apaga el servidor.</span>
+            <form method="post" action="/shutdown" onsubmit="return confirm('Se hará un respaldo de datos (Push) y, si se completa, se apagará el servidor. ¿Continuar?');"><button class="button small danger" type="submit">Apagar servidor</button></form>
+          </div>
         </section>
         """,
         "/",
@@ -3703,11 +3780,14 @@ def render_payment_matrix(conn, query, matrix):
         <label>Año <input name="year" type="number" min="2000" max="2100" value="{matrix['year']}" required></label>
         <button class="button primary">Consultar</button>
       </form>
-      <p>Inicio del registro: <strong>{MONTHS[int(matrix["start"][5:7])]} de {matrix["start"][:4]}</strong>. Cada mes muestra el <strong>monto pagado</strong> por el mes cubierto (en quetzales), aunque el dinero se reciba después; un pago de varios meses se reparte en partes iguales. Si el mes no está pagado se muestra la <strong>cuota esperada</strong> de la casa (en rojo si está pendiente, en gris si está por vencer). El parqueo se muestra en su propia fila y no cuenta como cuota.</p>
+      <p class="matrix-summary"><strong>{paid_houses} de {len(matrix['house_rows'])} casas sin meses pendientes</strong> al corte {format_date(matrix['cutoff'])}. Los pendientes incluyen el mes del corte; no se calcula recargo ni vencimiento por día.</p>
+      <details class="help-details">
+        <summary>¿Cómo leer esta matriz?</summary>
+        <p>Inicio del registro: <strong>{MONTHS[int(matrix["start"][5:7])]} de {matrix["start"][:4]}</strong>. Cada mes muestra el <strong>monto pagado</strong> por el mes cubierto (en quetzales), aunque el dinero se reciba después; un pago de varios meses se reparte en partes iguales. Si el mes no está pagado se muestra la <strong>cuota esperada</strong> de la casa (en rojo si está pendiente, en gris si está por vencer). El parqueo se muestra en su propia fila y no cuenta como cuota.</p>
       <p>Vacaciones, Bono 14 y Aguinaldo muestran lo aportado por cada casa en el año. Las casas con <strong>cuota integrada</strong> los cubren dentro de la cuota: se marcan «(en cuota)» cuando la casa tiene pagadas todas sus cuotas del año hasta el mes de pago al personal — Vacaciones en marzo, Bono 14 en junio y Aguinaldo en diciembre.</p>
-      <p><strong>{paid_houses} de {len(matrix['house_rows'])} casas sin meses pendientes</strong> al corte {format_date(matrix['cutoff'])}. Los pendientes incluyen el mes del corte; no se calcula recargo ni vencimiento por día.</p>
+        <p class="muted">Pase el cursor sobre el pago para ver el recibo y la fecha de recepción. Antes del inicio, «Sin historial» no significa deuda ni pago.</p>
+      </details>
       <div class="quota-legend"><span class="quota-paid">Pagado</span><span class="quota-pending">Pendiente</span><span class="quota-future">Por vencer</span><span class="quota-outside">Sin historial</span></div>
-      <p class="muted">Pase el cursor sobre el pago para ver el recibo y la fecha de recepción. Antes del inicio, «Sin historial» no significa deuda ni pago.</p>
       {warning}
       <div class="table-wrap quota-matrix-wrap"><table class="quota-matrix"><thead><tr><th>Casa</th><th>Propietario</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}{''.join(f'<th>{label}</th>' for _, label in CONTRIBUTIONS)}<th>Total pagado</th><th>Esperado del año</th><th>Pendientes del año</th><th>Pendientes acumulados al corte</th></tr></thead><tbody>{''.join(rows)}</tbody>{footer}</table></div>
       {contribution_summary}
@@ -3716,7 +3796,7 @@ def render_payment_matrix(conn, query, matrix):
         {('<ul class="quota-notes">' + ''.join(notes) + '</ul>') if notes else '<p>No hay casas con más de una cuota pendiente al corte.</p>'}
         <p class="muted">Se muestran los pendientes acumulados al corte, incluidos los de años anteriores. La lista se actualiza al consultar el reporte después de registrar o corregir pagos.</p>
       </aside>
-    </section>''', '/reports')
+    </section>''', '/payment-status')
 
 
 def render_expense_matrix(conn, query, matrix):
@@ -3771,7 +3851,7 @@ def render_expense_matrix(conn, query, matrix):
         <thead><tr><th>Rubro</th>{''.join(f'<th>{name.title()}</th>' for name in MONTHS.values())}<th>Total del año</th></tr></thead>
         <tbody>{''.join(body)}</tbody>{footer}
       </table></div>
-    </section>''', '/reports')
+    </section>''', '/expense-matrix')
 
 
 def render_reports(conn, query) -> str:
@@ -4374,7 +4454,7 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
             f'<button class="button whatsapp" type="button" '
             f'onclick="prepareWhatsApp(this, {receipt_id}, \'/receipt/{receipt_id}.pdf\')">'
             f'Descargar PDF y abrir WhatsApp en {esc(whatsapp_browser_name())}</button>'
-            f'<span class="muted">Enviar desde WhatsApp {esc(WHATSAPP_SENDER_PHONE)} '
+            f'<span class="muted whatsapp-note">Enviar desde WhatsApp {esc(WHATSAPP_SENDER_PHONE)} '
             f'a {esc(whatsapp_phone)}</span>'
         )
     return f"""<!doctype html>
@@ -4387,25 +4467,33 @@ def render_receipt(conn, receipt_id: int, refreshed: bool = False) -> str:
 </head>
 <body class="print-body">
   <main class="receipt-shell">
-    <div class="receipt-actions">
-      <a class="button" href="/receipts">Volver</a>
-      <a class="button" href="/receipt/{receipt_id}.pdf">Descargar PDF con evidencia</a>
-      {whatsapp_action}
-      <button class="button primary" onclick="window.print()">Guardar {esc(pdf_filename)}</button>
-      <form method="post" action="/receipt/refresh"
-            onsubmit="return confirm('Esto reemplaza el nombre, concepto y monto en letras de este recibo con los datos actuales del sistema. El período y el monto en numeros no cambian. ¿Continuar?');">
-        <input type="hidden" name="receipt_id" value="{receipt_id}">
-        <button class="button" type="submit">Actualizar datos con la información actual</button>
-      </form>
+    <div class="receipt-actions receipt-toolbar">
+      <a class="button" href="/receipts">← Volver a recibos</a>
+      <div class="receipt-toolbar-main">
+        {whatsapp_action}
+        <a class="button{'' if whatsapp_action else ' primary'}" href="/receipt/{receipt_id}.pdf">Descargar PDF con evidencia</a>
+        <button class="button" onclick="window.print()" title="Guarda {esc(pdf_filename)}">Imprimir / Guardar PDF</button>
+      </div>
     </div>
     {'<div class="notice">Datos del recibo actualizados con la información actual.</div>' if refreshed else ''}
-    <form class="receipt-preview-controls" method="post" action="/receipt/update">
-      <input type="hidden" name="receipt_id" value="{receipt_id}">
-      <label>Mes aplicado al recibo
-        <select name="receipt_month" {"disabled" if len(receipt_period_months(receipt)) > 1 else ""} onchange="this.form.submit()">{month_options}</select>
-      </label>
-      <span class="muted">Para varios meses, edite el movimiento. Cambiar aquí el mes también corrige su período registrado.</span>
-    </form>
+    <details class="receipt-advanced">
+      <summary>Opciones avanzadas del recibo</summary>
+      <div class="receipt-advanced-body">
+        <form class="receipt-preview-controls" method="post" action="/receipt/update">
+          <input type="hidden" name="receipt_id" value="{receipt_id}">
+          <label>Mes aplicado al recibo
+            <select name="receipt_month" {"disabled" if len(receipt_period_months(receipt)) > 1 else ""} onchange="this.form.submit()">{month_options}</select>
+          </label>
+          <span class="muted">Para varios meses, edite el movimiento. Cambiar aquí el mes también corrige su período registrado.</span>
+        </form>
+        <form class="receipt-refresh" method="post" action="/receipt/refresh"
+              onsubmit="return confirm('Esto reemplaza el nombre, concepto y monto en letras de este recibo con los datos actuales del sistema. El período y el monto en números no cambian. ¿Continuar?');">
+          <input type="hidden" name="receipt_id" value="{receipt_id}">
+          <button class="button" type="submit">Actualizar datos con la información actual</button>
+          <span class="muted">Reemplaza nombre, concepto y monto en letras con los datos actuales del sistema.</span>
+        </form>
+      </div>
+    </details>
     <article class="receipt">
       <header>
         <div>
